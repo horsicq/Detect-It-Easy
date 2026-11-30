@@ -1,0 +1,54 @@
+// Detect It Easy: detection rule file
+// doc-ref: AIX /usr/include/ar.h (fl_hdr / ar_hdr, small and big archive formats)
+// AIX archives: "<aiaff>\n" (small, 32-bit offsets, 12-digit fields) and "<bigaf>\n" (big, 20-digit fields).
+// Every number is blank-padded decimal ASCII; the first member offset must point at a member header
+// whose size, next-offset and name-length fields are decimal too.
+meta("archive", "AIX archive");
+
+function detect() {
+    function decimalField(nOffset, nLength) {
+        var s = Binary.getString(nOffset, nLength).trim();
+        if (s == "") return 0;
+        if (!/^\d+$/.test(s)) return -1;
+        return parseInt(s, 10);
+    }
+
+    var nSize = Binary.getSize();
+    var bBig = false;
+    var nFieldLen = 0, nFirstOffset = 0, nHeaderSize = 0, nMemberNameLenAt = 0, nMemberNameLenSize = 4;
+
+    if (Binary.compare("'<bigaf>'0A")) {
+        bBig = true;
+        nFieldLen = 20;
+        nFirstOffset = 68;
+        nHeaderSize = 128;
+        nMemberNameLenAt = 108;
+    } else if (Binary.compare("'<aiaff>'0A")) {
+        nFieldLen = 12;
+        nFirstOffset = 32;
+        nHeaderSize = 68;
+        nMemberNameLenAt = 84;
+    } else {
+        return result();
+    }
+    if (nSize < nHeaderSize) return result();
+
+    var nFirst = decimalField(nFirstOffset, nFieldLen);
+    if (nFirst < nHeaderSize || nFirst + nMemberNameLenAt + nMemberNameLenSize > nSize) return result();
+
+    // first member header: size, next, prev, date, uid, gid, mode, name length
+    var nMemberSize = decimalField(nFirst, nFieldLen);
+    var nNext = decimalField(nFirst + nFieldLen, nFieldLen);
+    var nNameLen = decimalField(nFirst + nMemberNameLenAt, nMemberNameLenSize);
+    if (nMemberSize < 0 || nNext < 0 || nNameLen <= 0 || nNameLen > 255) return result();
+    if (nFirst + nMemberNameLenAt + nMemberNameLenSize + nNameLen > nSize) return result();
+
+    bDetected = true;
+    sVersion = bBig ? "big" : "small";
+    if (Binary.isVerbose()) {
+        var sName = Binary.getString(nFirst + nMemberNameLenAt + nMemberNameLenSize, nNameLen);
+        sOption("first: " + sName);
+    }
+
+    return result();
+}
