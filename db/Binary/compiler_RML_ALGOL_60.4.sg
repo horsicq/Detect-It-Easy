@@ -1,0 +1,59 @@
+// Detect It Easy: detection rule file
+// Research Machines ALGOL-60 checked ASCII p-code, including label references.
+
+meta("compiler", "RML ALGOL 60");
+
+function isRmlPCode(sData) {
+    var aLines = sData.replace(/\x1a+$/, "").split("\r\n");
+    if (aLines.pop() !== "" || aLines.pop() !== "END 0") return false;
+    var aFooter = /^L0:#([0-9]{1,5})$/.exec(aLines.pop());
+    if (!aFooter || Number(aFooter[1]) > 65535) return false;
+
+    var oLabels = {};
+    var aReferences = [];
+    var sLast = "";
+    for (var i = 3; i < aLines.length; i++) {
+        var sRecord = aLines[i];
+        var aPrefix = /^(?:L[1-9][0-9]{0,4}:)+/.exec(sRecord);
+        if (aPrefix) {
+            var aNames = aPrefix[0].slice(0, -1).split(":");
+            for (var n = 0; n < aNames.length; n++) {
+                var sLabel = aNames[n].slice(1);
+                if (Number(sLabel) > 65535 || oLabels[sLabel]) return false;
+                oLabels[sLabel] = true;
+            }
+            sRecord = sRecord.slice(aPrefix[0].length);
+        }
+        if (/^FL [-+]?[0-9]+(?:\.[0-9]+)?(?:[Ee][-+]?[0-9]+)?$/.test(sRecord)) {
+            sLast = "";
+            continue;
+        }
+        var aElements = sRecord.split(",");
+        if (aElements.pop() !== "" || !aElements.length) return false;
+        for (var j = 0; j < aElements.length; j++) {
+            var sElement = aElements[j];
+            if (/^[0-9]{1,3}$/.test(sElement) && Number(sElement) <= 255) continue;
+            var aReference = /^#L([1-9][0-9]{0,4})$/.exec(sElement);
+            if (!aReference || Number(aReference[1]) > 65535) return false;
+            aReferences.push(aReference[1]);
+        }
+        sLast = aElements[aElements.length - 1];
+    }
+    if (sLast !== "63") return false;
+    for (var k = 0; k < aReferences.length; k++) {
+        if (!oLabels[aReferences[k]]) return false;
+    }
+    return true;
+}
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 35 && nSize <= 0x40000 && Binary.compare("0D0A'ORG 0'0D0A'#L0'0D0A")) {
+        var sData = Binary.read_ansiString(0, nSize);
+        if (sData.length === nSize && isRmlPCode(sData)) {
+            bDetected = true;
+            sOptions = "CP/M ASCII p-code";
+        }
+    }
+    return result();
+}

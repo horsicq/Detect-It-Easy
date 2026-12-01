@@ -1,0 +1,36 @@
+// Detect It Easy: detection rule file
+// Borland Turbo Modula-2 interpreted modules. The import records identify
+// runtime modules by their eight-byte names and two-byte fingerprints.
+
+meta("compiler", "Borland Turbo Modula-2");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 0x80 && nSize % 0x80 === 0 && extIs("mcd") &&
+        Binary.compare("0000000000000000", 8)) {
+        var nEnd = Binary.readWord(0);
+        var nProcedureTable = Binary.readWord(2);
+        var nImportTable = Binary.readWord(4);
+        var nImports = Binary.readWord(6);
+        var nFirstImport = nImportTable + 16;
+        var nLastImport = nFirstImport + (nImports - 1) * 12;
+        var nLastFingerprintEnd = nLastImport + 10;
+        if (nProcedureTable >= 16 && nProcedureTable < nImportTable &&
+            nEnd <= nSize && nImports > 0 && nLastImport <= nEnd &&
+            nLastFingerprintEnd <= nSize &&
+            nSize - Math.max(nEnd, nLastFingerprintEnd) < 0x80) {
+            for (var nEntry = nFirstImport; nEntry <= nLastImport; nEntry += 12) {
+                if (Binary.compare("'TEXTS'0000008C5D", nEntry) ||
+                    Binary.compare("'FILES'000000AFD5", nEntry) ||
+                    Binary.compare("'TERMINAL'55F6", nEntry) ||
+                    Binary.compare("'COMLINE'008552", nEntry)) {
+                    sOptions = "CP/M M-code";
+                    bDetected = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    return result();
+}

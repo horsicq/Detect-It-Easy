@@ -1,0 +1,54 @@
+// Detect It Easy: detection rule file
+// Sorcim PASCAL/M uses bounded 256-byte segment indexes. The original
+// directory uses four-byte entries. The alternate layout adds module names
+// and a date field after its sixteen records.
+
+meta("compiler", "Sorcim PASCAL/M");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 0x200 && nSize % 0x80 === 0 && Binary.readWord(0) === 0x77 &&
+        extIs("pco")) {
+        var nFormat = Binary.readWord(2);
+        if ((nFormat === 1 || nFormat === 0x100) &&
+            Binary.compare("01000000000000", 5) &&
+            /^[0-9]{2}\/[0-9]{2}\/[0-9]{4}:[0-9]{2}$/.test(Binary.getString(0xCC, 13)) &&
+            hasSegments(nSize, true)) {
+            sOptions = "CP/M P-code";
+            bDetected = true;
+        } else if (Binary.compare("0001..05000000000000", 2) &&
+            Binary.compare("'%Comp 4.01'", 0xDA) &&
+            hasSegments(nSize, false)) {
+            sOptions = "CP/M P-code, compiler header 4.01";
+            bDetected = true;
+        }
+    }
+
+    return result();
+}
+
+function hasSegments(nSize, bNames) {
+    var nStep = bNames ? 12 : 4;
+    var nLimit = bNames ? 0xCC : 0x80;
+    var nFound = 0;
+    for (var nEntry = 0x0C; nEntry < nLimit; nEntry += nStep) {
+        var nWords = bNames ? nEntry + 8 : nEntry;
+        var nSector = Binary.readWord(nWords);
+        var nLength = Binary.readWord(nWords + 2);
+        if (bNames) {
+            var sName = Binary.getString(nEntry, 8);
+            if (nSector ? !/^[A-Z][A-Z0-9_]* *$/.test(sName) : sName !== "        ") {
+                return false;
+            }
+        }
+        if (nSector === 0 && nLength === 0) {
+            continue;
+        }
+        if (nSector === 0 || nLength === 0 || nSector * 0x100 + nLength > nSize) {
+            return false;
+        }
+        nFound++;
+    }
+
+    return nFound > 0;
+}

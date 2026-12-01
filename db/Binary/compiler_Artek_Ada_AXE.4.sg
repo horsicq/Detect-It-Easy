@@ -1,0 +1,30 @@
+// Detect It Easy: detection rule file
+
+meta("compiler", "Artek Ada");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 32 || !Binary.compare("'AXE'02")) {
+        return result();
+    }
+
+    // AXE revision 2 starts with a terminated Ada unit name, then the entry record.
+    var nAt = 4;
+    while (nAt < 20 && Binary.readByte(nAt) !== 0) {
+        var nChar = Binary.readByte(nAt);
+        var bLetter = (nChar >= 65 && nChar <= 90) || (nChar >= 97 && nChar <= 122);
+        if (!bLetter && !(nAt > 4 && ((nChar >= 48 && nChar <= 57) || nChar === 95))) {
+            return result();
+        }
+        ++nAt;
+    }
+
+    if (nAt > 4 && Binary.readWord(nAt) === 0 && Binary.readWord(nAt + 2) > 0 &&
+        nAt + 12 + Binary.readWord(nAt + 2) <= nSize && Binary.compare("6202000032003002", nAt + 4) &&
+        Binary.compare("3002000080020000320000000000", nSize - 14)) {
+        sLang = "Ada";
+        bDetected = true;
+    }
+
+    return result();
+}

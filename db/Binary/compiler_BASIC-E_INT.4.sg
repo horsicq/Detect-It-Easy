@@ -1,0 +1,89 @@
+// Detect It Easy: detection rule file
+// BASIC-E writes the 1 and 0 constants before its decimal constant pool
+// and the big-endian code, DATA and variable-table sizes. Check the
+// instruction stream through END, excluding the final sector's padding.
+
+meta("compiler", "BASIC-E");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 0x80 && nSize <= 0x10000 && nSize % 0x80 === 0 &&
+        Binary.compare("31243024") && extIs("int")) {
+        var nMetadata = findMetadata(nSize);
+        if (nMetadata !== -1) {
+            var nCodeSize = readBigEndianWord(nMetadata);
+            var nDataSize = readBigEndianWord(nMetadata + 2);
+            var nVariables = readBigEndianWord(nMetadata + 4);
+            if (nCodeSize >= 4 && nCodeSize % 4 === 0 &&
+                nCodeSize + nDataSize + nVariables * 4 <= 0xFFFF &&
+                hasCompleteStream(nMetadata + 6, nSize, nCodeSize, nDataSize)) {
+                sOptions = "CP/M INT bytecode";
+                bDetected = true;
+            }
+        }
+    }
+
+    return result();
+}
+
+function findMetadata(nSize) {
+    var nOffset = 4;
+    var nLimit = nSize - 8;
+    while (nOffset < nLimit && Binary.readByte(nOffset) !== 0x2A) {
+        var nTerminator = Binary.findSignature(nOffset, Math.min(32, nLimit - nOffset), "24");
+        if (nTerminator <= nOffset ||
+            !/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?$/.test(Binary.getString(nOffset, nTerminator - nOffset))) {
+            return -1;
+        }
+        nOffset = nTerminator + 1;
+    }
+    return nOffset < nLimit ? nOffset + 1 : -1;
+}
+
+function readBigEndianWord(nOffset) {
+    return Binary.readByte(nOffset) * 0x100 + Binary.readByte(nOffset + 1);
+}
+
+function hasCompleteStream(nOffset, nSize, nCodeSize, nDataSize) {
+    var nCodeBytes = 0;
+    var nDataBytes = 0;
+    var nPrevious = -1;
+    while (nOffset < nSize && nCodeBytes <= nCodeSize) {
+        var nOpcode = Binary.readByte(nOffset++);
+        if (nOpcode === 0x7F) {
+            return nPrevious === 0x10 && nCodeSize - nCodeBytes < 4 &&
+                nDataBytes === nDataSize && nSize - nOffset <= 0x80;
+        }
+        if (nOpcode === 0x1C || nOpcode === 0x33) {
+            // ILS stores a string in code. DAT stores it in the DATA area.
+            var bData = nOpcode === 0x33;
+            var nRemaining = bData ? nDataSize - nDataBytes : nCodeSize - nCodeBytes - 1;
+            if (nRemaining <= 0 || nOffset >= nSize) {
+                return false;
+            }
+            var nEnd = Binary.findSignature(nOffset, Math.min(nRemaining, nSize - nOffset), "00");
+            if (nEnd === -1) {
+                return false;
+            }
+            if (bData) {
+                nDataBytes += nEnd + 1 - nOffset;
+            } else {
+                nCodeBytes += nEnd + 2 - nOffset;
+            }
+            nOffset = nEnd + 1;
+        } else {
+            var nOperands = 0;
+            if (nOpcode >= 0x80) {
+                nOperands = 1;
+            } else if (nOpcode === 0x1E || nOpcode === 0x2E || nOpcode === 0x36 ||
+                nOpcode === 0x37 || nOpcode === 0x5E) {
+                nOperands = 2;
+            }
+            nCodeBytes += 1 + nOperands;
+            nOffset += nOperands;
+        }
+        nPrevious = nOpcode;
+    }
+
+    return false;
+}

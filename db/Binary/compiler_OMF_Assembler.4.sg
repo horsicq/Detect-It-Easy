@@ -1,0 +1,62 @@
+// Detect It Easy: detection rule file
+// TIS Relocatable Object Module Format 1.1, COMENT class 00h (Translator).
+
+meta("compiler", "OMF assembler");
+
+function omfRecordHasChecksum(nStart, nEnd) {
+    var nSum = 0;
+    for (var nOffset = nStart; nOffset < nEnd; nOffset++) {
+        nSum += Binary.readByte(nOffset);
+    }
+    return (nSum & 0xFF) === 0;
+}
+
+function omfHasModuleEnd(nOffset, nSize) {
+    while (nOffset + 3 < nSize) {
+        var nType = Binary.readByte(nOffset);
+        var nLength = Binary.readWord(nOffset + 1);
+        var nEnd = nOffset + 3 + nLength;
+        if (nType < 0x80 || nType > 0xCE || nLength === 0 || nEnd > nSize) {
+            return false;
+        }
+        if (nType === 0x8A || nType === 0x8B) {
+            return nLength >= 2 && nEnd === nSize && omfRecordHasChecksum(nOffset, nEnd);
+        }
+        nOffset = nEnd;
+    }
+    return false;
+}
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 16 || Binary.readByte(0) !== 0x80) {
+        return result();
+    }
+
+    var nHeaderLength = Binary.readWord(1);
+    var nComment = 3 + nHeaderLength;
+    if (nHeaderLength < 3 || nHeaderLength !== Binary.readByte(3) + 2 || nComment + 7 >= nSize ||
+        Binary.readByte(nComment) !== 0x88 || Binary.readByte(nComment + 4) !== 0) {
+        return result();
+    }
+
+    var nCommentLength = Binary.readWord(nComment + 1);
+    var nNameLength = Binary.readByte(nComment + 5);
+    var nCommentEnd = nComment + 3 + nCommentLength;
+    if (nCommentLength !== nNameLength + 4 || nCommentEnd >= nSize) {
+        return result();
+    }
+
+    var sTranslator = Binary.getString(nComment + 6, nNameLength);
+    var aNasm = /^The Netwide Assembler ([0-9]+(?:\.[0-9]+)+)$/.exec(sTranslator);
+    var aTasm = /^Turbo Assembler +Version +([0-9]+(?:\.[0-9]+)+)$/.exec(sTranslator);
+    if ((aNasm || aTasm) && omfRecordHasChecksum(0, nComment) &&
+        omfRecordHasChecksum(nComment, nCommentEnd) && omfHasModuleEnd(nCommentEnd, nSize)) {
+        sName = aNasm ? "NASM" : "Borland Turbo Assembler";
+        sVersion = (aNasm || aTasm)[1];
+        sOptions = "OMF translator comment";
+        bDetected = true;
+    }
+
+    return result();
+}

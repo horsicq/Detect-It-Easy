@@ -1,0 +1,39 @@
+// Detect It Easy: detection rule file
+// Binary format described in the Rogalgol ALGOL60.TXT manual, section 2.69.
+
+meta("compiler", "Rogalgol");
+
+function detect() {
+    var nSize = Binary.getSize();
+    // The compiler starts with a short load-address label definition.
+    if (nSize < 128 || nSize % 128 !== 0 || !Binary.compare("4201")) {
+        return result();
+    }
+
+    var nEnd = nSize;
+    var nLastRecord = nSize - 128;
+    while (nEnd > nLastRecord && Binary.readByte(nEnd - 1) === 0x1a) {
+        --nEnd;
+    }
+    if (nEnd < 11 || nEnd === nLastRecord) {
+        return result();
+    }
+
+    // The closing records contain two six-bit end-of-module selectors.
+    // Normalize the trailer's even bit alignment before checking its fixed fields.
+    for (var nShift = 0; nShift < 8; nShift += 2) {
+        var nFooter = nEnd - (nShift < 4 ? 8 : 9);
+        var nFirst = Binary.readDword(nFooter) >>> nShift;
+        var nLast = Binary.readDword(nFooter + 4) >>> nShift;
+        if (nShift >= 4) {
+            nLast |= Binary.readByte(nEnd - 1) << (32 - nShift);
+        }
+        if ((nFirst & 0xffffff) === 0x30023f && (nLast & 0xffffff00) === 0x3f00) {
+            sLang = "ALGOL 60";
+            bDetected = true;
+            break;
+        }
+    }
+
+    return result();
+}

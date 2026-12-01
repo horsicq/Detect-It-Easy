@@ -1,0 +1,59 @@
+// Detect It Easy: detection rule file
+// Intel PL/M-80's 8080 code generator emits these division and DO-loop forms.
+// Match the linked addresses as well as the instructions.
+
+meta("compiler", "Intel PL/M-80");
+
+function detect() {
+    var nSize = COM.getSize();
+    if (nSize >= 0x40 && nSize <= 0xFF00) {
+        bDetected = hasDivision(nSize) || hasCountedLoop(nSize);
+    }
+    return result();
+}
+
+function hasDivision(nSize) {
+    // A jump skips the helper, followed immediately by a call back into it.
+    var sBody = "7A2F577B2F5F132100003E11E519D2....E3E1F579174F7817477D176F7C1767F13DC2....B77C1F577D1F5FC9";
+    var nStart = 3;
+    while (nStart <= nSize - 48) {
+        var nBody = COM.findSignature(nStart, nSize - nStart, sBody);
+        if (nBody === -1 || nBody > nSize - 48) {
+            break;
+        }
+        var nAddress = nBody + 0x100;
+        var nEnd = nBody + 45;
+        if (COM.readWord(nBody + 15) === nAddress + 0x12 &&
+            COM.readWord(nBody + 35) === nAddress + 0x0C &&
+            COM.readByte(nBody - 3) === 0xC3 && COM.readWord(nBody - 2) === nEnd + 0x100 &&
+            COM.readByte(nEnd) === 0xCD && COM.readWord(nEnd + 1) === nAddress) {
+            return true;
+        }
+        nStart = nBody + 1;
+    }
+    return false;
+}
+
+function hasCountedLoop(nSize) {
+    // The compare and increment use the same 16-bit index. The branches
+    // connect the compare, loop body, increment, and exit.
+    var sHead = "3E..21....962C4F3E009EDA....";
+    var sTail = "4E2C462101000922....C3....";
+    var nStart = 0;
+    while (nStart <= nSize - 27) {
+        var nHead = COM.findSignature(nStart, nSize - nStart, sHead);
+        if (nHead === -1 || nHead > nSize - 27) {
+            break;
+        }
+        var nExit = COM.readWord(nHead + 12) - 0x100;
+        var nTail = nExit - 13;
+        if (nTail >= nHead + 14 && nExit <= nSize && COM.compare(sTail, nTail)) {
+            var nIndex = COM.readWord(nHead + 3);
+            if (COM.readWord(nTail + 8) === nIndex && COM.readWord(nTail + 11) === nHead + 0x100) {
+                return true;
+            }
+        }
+        nStart = nHead + 1;
+    }
+    return false;
+}
