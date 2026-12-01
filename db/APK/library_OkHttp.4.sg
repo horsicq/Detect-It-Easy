@@ -1,0 +1,43 @@
+// Detect It Easy: detection rule file
+// https://github.com/square/okhttp
+
+meta("library", "OkHttp");
+
+function okhttp_readListSize(aBytes, nOffset) {
+    return ((aBytes[nOffset] << 24) | (aBytes[nOffset + 1] << 16) |
+            (aBytes[nOffset + 2] << 8) | aBytes[nOffset + 3]) >>> 0;
+}
+
+function okhttp_hasRootSuffixDatabase() {
+    var aGzip = APK_NFD_readMember("publicsuffixes.gz", 128 * 1024);
+    if (!aGzip || aGzip.length < 18 || aGzip[0] != 0x1F || aGzip[1] != 0x8B ||
+        aGzip[2] != 8 || aGzip[3] != 0) {
+        return false;
+    }
+
+    // OkHttp's database encodes each of two newline-separated lists with a big-endian size.
+    var aData = APK_NFD_inflate(aGzip.slice(10, -8), 256 * 1024);
+    if (!aData || aData.length < 8) {
+        return false;
+    }
+
+    var nRules = okhttp_readListSize(aData, 0),
+        nExceptionsOffset = 4 + nRules;
+    if (!nRules || nExceptionsOffset + 4 > aData.length || aData[nExceptionsOffset - 1] != 10) {
+        return false;
+    }
+
+    var nExceptions = okhttp_readListSize(aData, nExceptionsOffset);
+    return nExceptionsOffset + 4 + nExceptions == aData.length &&
+           (!nExceptions || aData[aData.length - 1] == 10);
+}
+
+function detect() {
+    bDetected = APK.isArchiveRecordPresent("META-INF/okhttp.kotlin_module") ||
+                APK.isArchiveRecordPresent("META-INF/maven/com.squareup.okhttp3/okhttp/pom.properties") ||
+                APK.isArchiveRecordPresent("okhttp3/internal/publicsuffix/publicsuffixes.gz") ||
+                APK.isArchiveRecordPresent("okhttp3/internal/publicsuffix/PublicSuffixDatabase.gz") ||
+                (APK.isArchiveRecordPresent("publicsuffixes.gz") && okhttp_hasRootSuffixDatabase());
+
+    return result();
+}

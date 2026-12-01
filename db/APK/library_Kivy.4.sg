@@ -1,0 +1,103 @@
+// Detect It Easy: detection rule file
+// https://github.com/kivy/python-for-android/blob/develop/pythonforandroid/bootstraps/common/build/build.py
+// https://github.com/kivy/kivy/blob/master/kivy/app.py
+// https://github.com/kivymd/KivyMD/blob/master/kivymd/app.py
+
+meta("library", "Kivy");
+
+function Kivy_bytesToText(aBytes, nBegin, nEnd) {
+    var sText = "";
+    for (var nOffset = nBegin; nOffset < nEnd; nOffset += 4096) {
+        sText += String.fromCharCode.apply(null, aBytes.slice(nOffset, Math.min(nOffset + 4096, nEnd)));
+    }
+    return sText;
+}
+
+function Kivy_tarNumber(aBytes, nBegin, nSize) {
+    var aValue = Kivy_bytesToText(aBytes, nBegin, nBegin + nSize).match(/^ *([0-7]+)[\x00 ]*$/);
+    return aValue ? parseInt(aValue[1], 8) : -1;
+}
+
+function Kivy_tarContainsImport(aBytes) {
+    for (var nHeader = 0; nHeader + 512 <= aBytes.length;) {
+        // python-for-android writes USTAR. Validate each header before using its size.
+        if (Kivy_bytesToText(aBytes, nHeader + 257, nHeader + 262) != "ustar") {
+            break;
+        }
+        var nSum = 0;
+        for (var i = 0; i < 512; i++) {
+            nSum += i >= 148 && i < 156 ? 32 : aBytes[nHeader + i];
+        }
+        var nSize = Kivy_tarNumber(aBytes, nHeader + 124, 12),
+            nData = nHeader + 512,
+            nType = aBytes[nHeader + 156];
+        if (nSize < 0 || nSum != Kivy_tarNumber(aBytes, nHeader + 148, 8)) {
+            break;
+        }
+        var nPrefix = Math.min(nSize, aBytes.length - nData, 128 * 1024);
+        if ((nType == 0 || nType == 48) && nPrefix > 0) {
+            var sName = Kivy_bytesToText(aBytes, nHeader, nHeader + 100).split("\x00")[0];
+            if (/\.py$/.test(sName)) {
+                var sSource = Kivy_bytesToText(aBytes, nData, nData + nPrefix).replace(/^\xEF\xBB\xBF/, "");
+                // A clipped final line cannot establish a module-name boundary.
+                if (nPrefix < nSize) {
+                    sSource = sSource.substring(0, Math.max(sSource.lastIndexOf("\n"), sSource.lastIndexOf("\r")) + 1);
+                }
+                if (/^[ \t]*(?:from[ \t]+kivy(?:md)?(?:\.[A-Za-z_][A-Za-z0-9_]*)*[ \t]+import\b|import[ \t]+kivy(?:md)?(?=[.\t ,;\r\n]|$))/m.test(sSource)) {
+                    return true;
+                }
+            } else if (/\.pyc$/.test(sName) && nPrefix >= 16 && aBytes[nData + 2] == 13 && aBytes[nData + 3] == 10) {
+                // The application bytecode contains short ASCII Python marshal strings.
+                var sBytecode = Kivy_bytesToText(aBytes, nData + 4, nData + nPrefix);
+                if (/[\x5A\x7A\xDA\xFA](?:\x08kivy\.app|\x0Akivy\.clock|\x0Ckivy\.metrics|\x0Akivymd\.app)/.test(sBytecode)) {
+                    return true;
+                }
+            }
+        }
+        nHeader = nData + Math.ceil(nSize / 512) * 512;
+    }
+    return false;
+}
+
+function Kivy_gzipDataOffset(aBytes) {
+    var nFlags = aBytes[3],
+        nOffset = 10;
+    if (aBytes.length < nOffset || aBytes[2] != 8 || (nFlags & 0xE0)) {
+        return -1;
+    }
+    if (nFlags & 4) {
+        if (nOffset + 2 > aBytes.length) {
+            return -1;
+        }
+        nOffset += 2 + aBytes[nOffset] + aBytes[nOffset + 1] * 256;
+    }
+    for (var nFlag = 8; nFlag <= 16; nFlag *= 2) {
+        if (nFlags & nFlag) {
+            while (nOffset < aBytes.length && aBytes[nOffset] != 0) {
+                nOffset++;
+            }
+            nOffset++;
+        }
+    }
+    if (nFlags & 2) {
+        nOffset += 2;
+    }
+    return nOffset < aBytes.length ? nOffset : -1;
+}
+
+function Kivy_privateArchiveContainsImport(nLimit) {
+    var aTar = APK_NFD_readMemberPart("assets/private.tar", nLimit, nLimit + 64 * 1024);
+    if (aTar && aTar[0] == 0x1F && aTar[1] == 0x8B) {
+        var nData = Kivy_gzipDataOffset(aTar);
+        aTar = nData >= 0 ? APK_NFD_inflate(aTar.slice(nData), nLimit, true) : null;
+    }
+    return aTar && Kivy_tarContainsImport(aTar);
+}
+
+function detect() {
+    if (APK.isArchiveRecordPresent("assets/private.tar") && APK_isRecordExp("^lib/[^/]+/libpybundle\\.so$")) {
+        // Try early Python entries before spending more time on bundled assets.
+        bDetected = Kivy_privateArchiveContainsImport(64 * 1024) || Kivy_privateArchiveContainsImport(2 * 1024 * 1024);
+    }
+    return result();
+}
