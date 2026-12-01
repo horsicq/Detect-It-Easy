@@ -1,0 +1,28 @@
+// Detect It Easy: detection rule file
+// Copyright (c) 2026 hors<horsicq@gmail.com>
+// https://www.guardsquare.com/dexguard
+// Runtime identifiers also documented by APKiD 3.2.0 (RedNaga, GPL-3.0),
+// elf/obfuscators.yara#dexguard_native and #dexguard_native_a.
+
+meta("protector", "DexGuard", "", "Native runtime");
+
+function detect() {
+    var aABIs = ["arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86"];
+    for (var i = 0; i < aABIs.length; i++) {
+        var sRecord = "lib/" + aABIs[i] + "/libdgrt.so";
+        if (!APK.isArchiveRecordPresent(sRecord)) {
+            continue;
+        }
+        var aPrefix = APK_NFD_readMemberPrefix(sRecord, 4096);
+        if (!aPrefix || aPrefix[0] != 0x7F || aPrefix[1] != 0x45 || aPrefix[2] != 0x4C || aPrefix[3] != 0x46) {
+            continue;
+        }
+        var sPrefix = String.fromCharCode.apply(null, aPrefix);
+        if (sPrefix.indexOf("\x00libdgrt.so\x00") != -1 && sPrefix.indexOf("\x00JNI_OnLoad\x00") != -1 &&
+                /\x00Java_(?:com_guardsquare_dexguard_runtime_detection_|o_[A-Za-z0-9_])/.test(sPrefix)) {
+            bDetected = true;
+            break;
+        }
+    }
+    return result();
+}
