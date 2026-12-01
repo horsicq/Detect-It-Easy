@@ -8,6 +8,28 @@ meta("compiler", "Microsoft");
 function detect() {
     var sRuntime = getMsCRuntimeVersion();
 
+    // Pascal and Fortran linked the same Microsoft CRT. Their specific
+    // startup and library markers take precedence over the shared banner.
+    var aLanguageMarkers = [];
+    if ((sRuntime === "QC1" || sRuntime === "QC2" || sRuntime === "C51") &&
+        MSDOS.compareEP("B430CD213C027302CD20BF....8B3602002BF781FE00107203BE0010FA8ED781C4....FB")) {
+        aLanguageMarkers = sRuntime === "C51" ? ["PASFILEA"] : [": INQUIRE("];
+    } else if (sRuntime === "QC251" &&
+               MSDOS.compareEP("B430CD213C02730533C00650CBBF....8B3602002BF781FE00107203BE0010FA8ED781C4....FB")) {
+        aLanguageMarkers = [": INQUIRE("];
+    } else if (sRuntime === "C3" &&
+               MSDOS.compareEP("BF....8B3602002BF781FE00107203BE0010FA8ED781C4....FB7303E9560181E4FEFF368926....368926....8BC6B104D3E04836A3....B430CD21")) {
+        aLanguageMarkers = ["pasuxu.pas", "foruxu.pas"];
+    }
+    if (aLanguageMarkers.length) {
+        var nImageEnd = MSDOS.isOverlayPresent() ? MSDOS.getOverlayOffset() : MSDOS.getSize();
+        for (var i = 0; i < aLanguageMarkers.length; i++) {
+            if (MSDOS.findString(0, nImageEnd, aLanguageMarkers[i]) !== -1) {
+                return result();
+            }
+        }
+    }
+
     if (sRuntime === "C3") {
         sName += " C/C++";
         sVersion = "3.0";
