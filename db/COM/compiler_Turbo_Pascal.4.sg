@@ -4,7 +4,23 @@
 meta("compiler", "Turbo Pascal");
 
 function detect() {
-    if (Binary.compare("e9$$$$e8$$$$e8$$$$b430e8$$$$80fc..74..80fc..74..80fc..74..80fc..74..55")) {
+    if (COM.compare("C3") && COM.compare("'Copyright (C) 198'..' BORLAND Inc'", 5)) {
+        // CP/M variants share the copyright field and have distinct Z80 startup calls.
+        var nEntry = COM.readWord(1) - 0x100;
+        if (nEntry >= 0x40 && nEntry + 28 <= COM.getSize()) {
+            if (COM.compare("'3'", 22) && COM.compare("31000121....11B8000100FFCD600321....11....010000CD8504", nEntry)) {
+                sVersion = "1.x";
+                bDetected = true;
+            } else if (COM.compare("'4'", 22) && COM.compare("31000121....11B8000100FFCD8D0321....11....010000CDB204", nEntry)) {
+                sVersion = "2.x";
+                bDetected = true;
+            } else if (COM.compare("'5'", 22) && COM.compare("31000121....0100FFCD650321....11....01....3E01CDD504", nEntry)) {
+                sVersion = "3.x";
+                bDetected = true;
+            }
+            if (bDetected) sOptions = "CP/M";
+        }
+    } else if (Binary.compare("e9$$$$e8$$$$e8$$$$b430e8$$$$80fc..74..80fc..74..80fc..74..80fc..74..55")) {
         sVersion = "3.0";
         sOptions = "1985";
         bDetected = true;
@@ -28,6 +44,15 @@ function detect() {
         sVersion = "3.0";
         sOptions = "1985";
         bDetected = true;
+    }
+
+    // The DOS runtime checks above also match v1 and v2. Their header identifies the release.
+    if (bDetected && Binary.compare("E9....90903412'Copyright (C) 1983 BORLAND Inc'")) {
+        sVersion = "1.0";
+        sOptions = "1983";
+    } else if (bDetected && Binary.compare("E9....9090CDAB'Copyright (C) 1984 BORLAND Inc'")) {
+        sVersion = "2.0";
+        sOptions = "1984";
     }
 
     return result();
