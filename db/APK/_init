@@ -4,6 +4,9 @@
 var File = APK;
 var X = APK;
 
+// An APK can carry several independent build and repackaging tools.
+oDuplicateResultThresholds.tool = 10;
+
 
 var APK_isArchiveRecordPresent = APK.isArchiveRecordPresent,
     APK_archiveRecordSearchResults = {};
@@ -88,7 +91,7 @@ function APK_countRawString(sString, nLimit, fnCheck) {
 // ---------------------------------------------------------------------------
 // Ported from Nauz File Detector (SpecAbstract nfd_apk.cpp; Formats xapk.cpp,
 // xzip.cpp) - package D helpers. Bounded ZIP readers for the APK Signing Block,
-// one small archive member (stored or deflated) and the raw inflate they need.
+// ZIP members (stored or deflated) and the raw inflate they need.
 // Prefix: APK_NFD_. Nothing above this block depends on it.
 // ---------------------------------------------------------------------------
 
@@ -119,8 +122,8 @@ function APK_NFD_u64(nOffset) {
 }
 
 /**
- * End of central directory offset: the last plausible "PK\5\6" in the last 64 KiB + 22 bytes
- * (like XZip::findECDOffset, ZIP64 sentinels rejected).
+ * End of central directory offset in the last 64 KiB + 22 bytes.
+ * Prefer a directory ending at its EOCD, while allowing pre-EOCD padding.
  * @returns {Number} offset or -1
  */
 function APK_NFD_getECDOffset() {
@@ -133,6 +136,7 @@ function APK_NFD_getECDOffset() {
 
     if (nSize >= 22) {
         var nOffset = Math.max(0, nSize - (0xFFFF + 22)),
+            nSmallestPadding = nSize,
             aCandidates = [];
 
         while (nOffset <= nSize - 22) {
@@ -157,12 +161,23 @@ function APK_NFD_getECDOffset() {
                 continue;
             }
 
-            if ((APK_NFD_u32(nCurrent + 12) == 0xFFFFFFFF) || (APK_NFD_u32(nCurrent + 16) == 0xFFFFFFFF)) {
+            var nDirectorySize = APK_NFD_u32(nCurrent + 12),
+                nDirectoryOffset = APK_NFD_u32(nCurrent + 16),
+                nPadding = nCurrent - nDirectoryOffset - nDirectorySize;
+            if (APK_NFD_u32(nCurrent + 4) != 0 ||
+                    APK.readWord(nCurrent + 8) != APK.readWord(nCurrent + 10) ||
+                    nDirectorySize < 46 || nDirectorySize == 0xFFFFFFFF || nDirectoryOffset == 0xFFFFFFFF ||
+                    nPadding < 0 || APK_NFD_u32(nDirectoryOffset) != 0x02014B50) {
                 continue;
             }
-
-            nResult = nCurrent;
-            break;
+            // A later signature in a comment must not displace a closer directory.
+            if (nPadding < nSmallestPadding) {
+                nSmallestPadding = nPadding;
+                nResult = nCurrent;
+                if (nPadding == 0) {
+                    break;
+                }
+            }
         }
     }
 
@@ -254,9 +269,10 @@ function APK_NFD_isSigBlockIDPresent(nID) {
  * Raw DEFLATE decoder (stored, fixed and dynamic Huffman blocks; after zlib's contrib/puff).
  * @param {Number[]} aInput - compressed bytes
  * @param {Number} nMaxOutput - output limit
- * @returns {Number[]|null} decoded bytes, or null on error or when the limit is exceeded
+ * @param {Boolean} [bPrefix] - return available bytes at the input or output limit
+ * @returns {Number[]|null} decoded bytes, or null on error
  */
-function APK_NFD_inflate(aInput, nMaxOutput) {
+function APK_NFD_inflate(aInput, nMaxOutput, bPrefix) {
     var aOutput = [],
         nPos = 0,
         nBitBuffer = 0,
@@ -348,7 +364,7 @@ function APK_NFD_inflate(aInput, nMaxOutput) {
 
                 aOutput.push(nSymbol);
             } else if (nSymbol == 256) {
-                return;
+                return false;
             } else {
                 nSymbol -= 257;
 
@@ -365,13 +381,17 @@ function APK_NFD_inflate(aInput, nMaxOutput) {
 
                 var nDist = aDistBase[nDistSymbol] + bits(aDistExtra[nDistSymbol]);
 
-                if ((nDist > aOutput.length) || (aOutput.length + nLength > nMaxOutput)) {
+                if (nDist > aOutput.length || (!bPrefix && aOutput.length + nLength > nMaxOutput)) {
                     throw "copy";
                 }
 
+                nLength = Math.min(nLength, nMaxOutput - aOutput.length);
                 for (var k = 0; k < nLength; k++) {
                     aOutput.push(aOutput[aOutput.length - nDist]);
                 }
+            }
+            if (bPrefix && aOutput.length == nMaxOutput) {
+                return true;
             }
         }
     }
@@ -390,7 +410,7 @@ function APK_NFD_inflate(aInput, nMaxOutput) {
                 nBitCount = 0;
 
                 if (nPos + 4 > aInput.length) {
-                    return null;
+                    return bPrefix ? aOutput : null;
                 }
 
                 var nLen = (aInput[nPos] & 0xFF) | ((aInput[nPos + 1] & 0xFF) << 8),
@@ -398,12 +418,16 @@ function APK_NFD_inflate(aInput, nMaxOutput) {
 
                 nPos += 4;
 
-                if (((nLen ^ 0xFFFF) != nNLen) || (nPos + nLen > aInput.length) || (aOutput.length + nLen > nMaxOutput)) {
+                var nAvailable = Math.min(nLen, aInput.length - nPos, nMaxOutput - aOutput.length);
+                if ((nLen ^ 0xFFFF) != nNLen || (!bPrefix && nAvailable != nLen)) {
                     return null;
                 }
 
-                for (i = 0; i < nLen; i++) {
+                for (i = 0; i < nAvailable; i++) {
                     aOutput.push(aInput[nPos++] & 0xFF);
+                }
+                if (bPrefix && (nAvailable != nLen || aOutput.length == nMaxOutput)) {
+                    return aOutput;
                 }
             } else if (nType == 1) {
                 if (APK_NFD_cache.fixedTables === undefined) {
@@ -419,7 +443,9 @@ function APK_NFD_inflate(aInput, nMaxOutput) {
                     APK_NFD_cache.fixedTables = [build(aLengths, 288), build(aDist, 30)];
                 }
 
-                codes(APK_NFD_cache.fixedTables[0], APK_NFD_cache.fixedTables[1]);
+                if (codes(APK_NFD_cache.fixedTables[0], APK_NFD_cache.fixedTables[1])) {
+                    return aOutput;
+                }
             } else if (nType == 2) {
                 var nLit = bits(5) + 257,
                     nDistCodes = bits(5) + 1,
@@ -466,79 +492,109 @@ function APK_NFD_inflate(aInput, nMaxOutput) {
                     }
                 }
 
-                codes(build(aAll.slice(0, nLit), nLit), build(aAll.slice(nLit), nDistCodes));
+                if (codes(build(aAll.slice(0, nLit), nLit), build(aAll.slice(nLit), nDistCodes))) {
+                    return aOutput;
+                }
             } else {
                 return null;
             }
         } while (!nLast);
     } catch (e) {
-        return null;
+        return bPrefix && e == "eof" ? aOutput : null;
     }
 
     return aOutput;
 }
 
+/** Locate the first exact matching ZIP member without reading its payload. */
+function APK_NFD_getMemberInfo(sName) {
+    var sCacheKey = "memberInfo$" + sName;
+    if (APK_NFD_cache[sCacheKey] !== undefined) {
+        return APK_NFD_cache[sCacheKey];
+    }
+
+    var oMember = null;
+    if (APK.isArchiveRecordPresent(sName)) {
+        var nECD = APK_NFD_getECDOffset();
+        if (nECD != -1) {
+            var nCDOffset = APK_NFD_u32(nECD + 16),
+                nCDEnd = nCDOffset + APK_NFD_u32(nECD + 12),
+                nOffset = nCDOffset;
+            while (nOffset < nCDEnd) {
+                var nFound = APK.findString(nOffset, nCDEnd - nOffset, sName),
+                    nHeader = nFound - 46;
+                if (nFound < 0) {
+                    break;
+                }
+                if (nHeader >= nCDOffset && APK_NFD_u32(nHeader) == 0x02014B50 &&
+                        APK.readWord(nHeader + 28) == sName.length) {
+                    var nFlags = APK.readWord(nHeader + 8),
+                        nMethod = APK.readWord(nHeader + 10),
+                        nPacked = APK_NFD_u32(nHeader + 20),
+                        nUnpacked = APK_NFD_u32(nHeader + 24),
+                        nLocal = APK_NFD_u32(nHeader + 42);
+                    if (!(nFlags & 0x41) && nLocal + 30 <= nCDOffset && APK_NFD_u32(nLocal) == 0x04034B50) {
+                        var nData = nLocal + 30 + APK.readWord(nLocal + 26) + APK.readWord(nLocal + 28);
+                        if (nData + nPacked <= nCDOffset && (nMethod == 0 || nMethod == 8)) {
+                            oMember = { offset: nData, method: nMethod, packed: nPacked, unpacked: nUnpacked };
+                        }
+                    }
+                    break;
+                }
+                nOffset = nFound + 1;
+            }
+        }
+    }
+    APK_NFD_cache[sCacheKey] = oMember;
+    return oMember;
+}
+
 /**
- * Bytes of one archive member found by exact name in the central directory (first match),
- * stored or deflated, at most nMaxSize bytes packed and unpacked.
- * @returns {Number[]|null} member bytes, or null when absent, unsupported or too large
+ * Read a complete archive member only when both sizes are within the limit.
+ * @returns {Number[]|null} decoded bytes, or null when unreadable or too large
  */
 function APK_NFD_readMember(sName, nMaxSize) {
-    var sCacheKey = "member$" + sName;
-
+    var sCacheKey = "member$" + nMaxSize + "$" + sName;
     if (APK_NFD_cache[sCacheKey] !== undefined) {
         return APK_NFD_cache[sCacheKey];
     }
 
     var aResult = null,
-        nECD = APK_NFD_getECDOffset();
+        oMember = APK_NFD_getMemberInfo(sName);
+    if (oMember && oMember.packed <= nMaxSize && oMember.unpacked <= nMaxSize) {
+        var aPacked = oMember.packed ? APK.readBytes(oMember.offset, oMember.packed) : [];
+        aResult = oMember.method == 0 ? aPacked : APK_NFD_inflate(aPacked, nMaxSize);
+    }
+    APK_NFD_cache[sCacheKey] = aResult;
+    return aResult;
+}
 
-    if ((nECD != -1) && APK.isArchiveRecordPresent(sName)) {
-        var nCDOffset = APK_NFD_u32(nECD + 16),
-            nCDEnd = Math.min(APK.getSize(), nCDOffset + APK_NFD_u32(nECD + 12)),
-            nOffset = nCDOffset,
-            nHeader = -1;
-
-        while (nOffset < nCDEnd) {
-            var nFound = APK.findString(nOffset, nCDEnd - nOffset, sName);
-
-            if (nFound < 0) {
-                break;
-            }
-
-            if ((nFound - 46 >= nCDOffset) && (APK_NFD_u32(nFound - 46) == 0x02014B50) && (APK.readWord(nFound - 46 + 28) == sName.length)) {
-                nHeader = nFound - 46;
-                break;
-            }
-
-            nOffset = nFound + 1;
-        }
-
-        if (nHeader != -1) {
-            var nMethod = APK.readWord(nHeader + 10),
-                nPacked = APK_NFD_u32(nHeader + 20),
-                nUnpacked = APK_NFD_u32(nHeader + 24),
-                nLocal = APK_NFD_u32(nHeader + 42);
-
-            if ((nPacked <= nMaxSize) && (nUnpacked <= nMaxSize) && (APK_NFD_u32(nLocal) == 0x04034B50)) {
-                var nData = nLocal + 30 + APK.readWord(nLocal + 26) + APK.readWord(nLocal + 28);
-
-                if (nData + nPacked <= APK.getSize()) {
-                    var aPacked = (nPacked > 0) ? APK.readBytes(nData, nPacked) : [];
-
-                    if (nMethod == 0) {
-                        aResult = aPacked;
-                    } else if (nMethod == 8) {
-                        aResult = APK_NFD_inflate(aPacked, nMaxSize);
-                    }
-                }
-            }
-        }
+/** Read up to nMaxOutput member bytes using at most nMaxInput ZIP payload bytes. */
+function APK_NFD_readMemberPart(sName, nMaxOutput, nMaxInput) {
+    var oMember = APK_NFD_getMemberInfo(sName);
+    if (!oMember || !oMember.packed || !oMember.unpacked) {
+        return null;
     }
 
-    APK_NFD_cache[sCacheKey] = aResult;
+    var nOutput = Math.min(oMember.unpacked, nMaxOutput);
+    if (oMember.method == 0) {
+        return APK.readBytes(oMember.offset, Math.min(nOutput, nMaxInput, oMember.packed));
+    }
+    var aPacked = APK.readBytes(oMember.offset, Math.min(oMember.packed, nMaxInput));
+    return APK_NFD_inflate(aPacked, nOutput, true);
+}
 
-    return aResult;
+/**
+ * Read exactly nBytes from the start of a ZIP member, or null if unavailable.
+ * Prefixes and compressed reads are limited to 64 KiB and are not cached.
+ */
+function APK_NFD_readMemberPrefix(sName, nBytes) {
+    var nLimit = 64 * 1024;
+    if (nBytes < 1 || nBytes > nLimit || nBytes != Math.floor(nBytes)) {
+        return null;
+    }
+    var aBytes = APK_NFD_readMemberPart(sName, nBytes, nLimit);
+    return aBytes && aBytes.length == nBytes ? aBytes : null;
 }
 
 /**
