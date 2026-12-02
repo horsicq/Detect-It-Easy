@@ -1,7 +1,26 @@
 // Detect It Easy: detection rule file
 // Author: hypn0 <hypn0@mail.ru>
+// Author: hors<horsicq@gmail.com>
 
 meta("compiler", "Topspeed C");
+
+function isEarlySmallModelDosRuntime() {
+    if (!MSDOS.compareEP("1EBA....8EDA8B0E02008B360400FF36060050A1080048BA....8EDA890E....8936....A3....58C706........C706........C706........C706........BA....8EDA8A0E0A002AED5E1FEA")) {
+        return false;
+    }
+
+    // The small-model C MAIN module supplies __initx at offset 2 of its data segment.
+    var nImageStart = MSDOS.readWord(8) * 16;
+    var nImageEnd = MSDOS.isOverlayPresent() ? MSDOS.getOverlayOffset() : MSDOS.getSize();
+    var nTable = nImageStart + MSDOS.readWord(MSDOS.getEntryPointOffset(2)) * 16;
+    if (nTable + 6 > nImageEnd) {
+        return false;
+    }
+
+    var nInit = nImageStart + MSDOS.readWord(nTable + 4) * 16 + MSDOS.readWord(nTable + 2);
+    return nInit + 36 <= nImageEnd &&
+        MSDOS.compare("E9....A3....FF36....C706........C38B36....8B3E....3BF77407FF1483C602EBF5", nInit);
+}
 
 function detect() {
     if (MSDOS.compareEP("8cc1e3$$1eba....8eda8b0e....8b36....ff36....50a1....ba....8eda890e....8936....a3....58")) {
@@ -11,6 +30,9 @@ function detect() {
     } else if (MSDOS.compareEP("8cc1e3$$1eba....8eda8b0e....8b36....ff36....50a1....48ba....8eda890e....8936....a3....c706........58")) {
         sVersion = "2.0";
         sOptions = "1989 by JPI";
+        bDetected = true;
+    } else if (isEarlySmallModelDosRuntime()) {
+        sOptions = "Small model DOS runtime";
         bDetected = true;
     }
 
