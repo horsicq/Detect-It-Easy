@@ -1,12 +1,14 @@
 // Detect It Easy: detection rule file
-// Copyright (c) 2026 hors<horsicq@gnail.com>
-// Header layout verified on distinct Microsoft COBOL 2.1 DOS programs.
+// Author: hors<horsicq@gmail.com>
+// Header layout verified on distinct Microsoft COBOL 2.00, 2.1, and 2.20 DOS programs.
 
 meta("compiler", "Microsoft COBOL");
 
 function detect() {
     var nSize = Binary.getSize();
-    if (nSize <= 0xd2 || !Binary.compare("E0CB00020000") || !Binary.compare("0000D200", 8) ||
+    var nHeaderSize = Binary.readWord(10);
+    if (nSize <= nHeaderSize || !Binary.compare("E0CB00020000") || !Binary.compare("0000", 8) ||
+        (nHeaderSize !== 0xc8 && nHeaderSize !== 0xd2 && nHeaderSize !== 0xdc) ||
         Binary.readWord(44) !== 36) {
         return result();
     }
@@ -17,9 +19,10 @@ function detect() {
     var nTableEnd = Binary.readWord(36);
     var nLast = Binary.readWord(38);
     var nLastEnd = Binary.readWord(40);
-    if (nLength && nLength <= nSize - 0xd2 && nData <= nLength &&
+    if (nLength && nLength <= nSize - nHeaderSize && nData <= nLength &&
         nData === Binary.readWord(30) && nData === Binary.readWord(32) &&
         nTable + 128 === nTableEnd && nTableEnd <= nLast && nLast + 2 === nLastEnd && nLastEnd <= nLength) {
+        sVersion = nHeaderSize === 0xc8 ? "2.00" : nHeaderSize === 0xd2 ? "2.1" : "2.20";
         sLang = "COBOL";
         bDetected = true;
     }
