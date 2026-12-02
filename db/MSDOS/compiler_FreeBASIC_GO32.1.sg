@@ -1,0 +1,30 @@
+// Detect It Easy: detection rule file
+// Author: hors<horsicq@gmail.com>
+
+meta("compiler", "FreeBASIC");
+
+function detect() {
+    if (!MSDOS.isOverlayPresent() || !MSDOS.compare("'go32stub'", 512)) return result();
+
+    var nSize = MSDOS.getSize();
+    var nCoff = MSDOS.getOverlayOffset();
+    if (nCoff > nSize - 20 || !MSDOS.compare("4C01", nCoff)) return result();
+
+    var nSymbols = nCoff + MSDOS.read_uint32(nCoff + 8);
+    var nSymbolSize = MSDOS.read_uint32(nCoff + 12) * 18;
+    var nStrings = nSymbols + nSymbolSize;
+    if (nSymbols < nCoff + 20 || !nSymbolSize || nStrings > nSize - 4) return result();
+
+    var nStringSize = MSDOS.read_uint32(nStrings);
+    if (nStringSize <= 4 || nStringSize > nSize - nStrings ||
+        MSDOS.findSignature(nStrings + 4, nStringSize - 4, "'_fb_StrAllocTempDescZEx'00") === -1) return result();
+
+    var nInit = MSDOS.findSignature(nSymbols, nSymbolSize, "'_fb_Init'");
+    var nEnd = MSDOS.findSignature(nSymbols, nSymbolSize, "'_fb_End'00");
+    if (nInit >= nSymbols && nEnd >= nSymbols && (nInit - nSymbols) % 18 === 0 && (nEnd - nSymbols) % 18 === 0) {
+        sLang = "Basic";
+        sOptions = "GO32v2 runtime";
+        bDetected = true;
+    }
+    return result();
+}
