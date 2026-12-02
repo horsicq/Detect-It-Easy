@@ -1,0 +1,42 @@
+// Detect It Easy: detection rule file
+// Author: hors<horsicq@gmail.com>
+// Header definitions: https://github.com/open-watcom/open-watcom-v2/blob/master/bld/watcom/h/exephar.h
+
+meta("format", "Phar Lap 386 executable");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 32) return result();
+
+    if (Binary.compare("'MP'", 0) || Binary.compare("'MQ'", 0)) {
+        var bRex = Binary.compare("'MQ'", 0);
+        var nLast = Binary.read_uint16(2);
+        var nPages = Binary.read_uint16(4);
+        var nRelocations = Binary.read_uint16(6);
+        var nHeader = Binary.read_uint16(8) * 16;
+        var nImageEnd = (nPages - 1) * 512 + (nLast || 512);
+        if (!nPages || nLast >= 512 || nHeader < 32 || nImageEnd <= nHeader || nImageEnd > nSize ||
+            !Binary.compare("1e000000", 24) || Binary.read_uint16(28) !== Math.floor(nHeader / 0x100000) + 1 ||
+            Binary.read_uint32(20) >= nImageEnd - nHeader) return result();
+
+        if (bRex ? nRelocations * 4 > nHeader - 30 : (nRelocations !== 0 || nHeader !== 32)) return result();
+
+        sOptions = bRex ? "Relocatable (MQ)" : "Simple (MP)";
+        bDetected = true;
+    } else if (nSize >= 0x80 && Binary.compare("'P3'", 0)) {
+        var nLevel = Binary.read_uint16(2);
+        var nHeaderSize = Binary.read_uint16(4);
+        var nFileSize = Binary.read_uint32(6);
+        var nRuntimeOffset = Binary.read_uint32(12);
+        var nRuntimeSize = Binary.read_uint32(16);
+        var nLoadOffset = Binary.read_uint32(38);
+        var nLoadSize = Binary.read_uint32(42);
+        if ((nLevel !== 1 && nLevel !== 2) || nHeaderSize < 0x80 || nFileSize > nSize ||
+            nRuntimeOffset < nHeaderSize || nRuntimeSize < 24 || nRuntimeSize > nLoadOffset - nRuntimeOffset ||
+            !nLoadSize || nLoadSize > nFileSize - nLoadOffset || !Binary.compare("'DX'", nRuntimeOffset)) return result();
+
+        sOptions = nLevel === 1 ? "Extended flat (P3)" : "Extended segmented (P3)";
+        bDetected = true;
+    }
+    return result();
+}

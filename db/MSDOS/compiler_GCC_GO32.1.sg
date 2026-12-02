@@ -1,0 +1,48 @@
+// Detect It Easy: detection rule file
+// Author: hors<horsicq@gmail.com>
+
+meta("compiler", "GCC");
+
+function detect() {
+    if (!MSDOS.isOverlayPresent() || !MSDOS.compare("'go32stub'", 512)) return result();
+
+    var nSize = MSDOS.getSize();
+    var nCoff = MSDOS.getOverlayOffset();
+    if (nCoff > nSize - 20 || !MSDOS.compare("4C01", nCoff)) return result();
+
+    var nSections = MSDOS.read_uint16(nCoff + 2);
+    var nHeaders = nCoff + 20 + MSDOS.read_uint16(nCoff + 16);
+    if (!nSections || nSections > 96 || nHeaders + nSections * 40 > nSize) return result();
+
+    for (var i = 0; i < nSections; ++i) {
+        var nSection = nHeaders + i * 40;
+        if (!MSDOS.compare("'.comment'", nSection)) continue;
+
+        var nData = nCoff + MSDOS.read_uint32(nSection + 20);
+        var nLength = MSDOS.read_uint32(nSection + 16);
+        if (nData < nHeaders + nSections * 40 || nLength > nSize - nData) return result();
+
+        // The linker also retains identification strings from library objects.
+        var aVersions = [];
+        var nEnd = nData + Math.min(nLength, 0x10000);
+        var nStart = nData;
+        for (var j = 0; j < 256 && nEnd - nStart >= 16; ++j) {
+            var nId = MSDOS.findSignature(nStart, nEnd - nStart, "'GCC: (GNU) '");
+            if (nId < 0) break;
+            nStart = nId + 11;
+            if (nId !== nData && MSDOS.read_uint8(nId - 1) !== 0) continue;
+
+            var sVersionId = MSDOS.getString(nStart, Math.min(nEnd - nStart, 32));
+            if (/^\d+(?:\.\d+){1,2}$/.test(sVersionId) &&
+                nStart + sVersionId.length < nEnd && MSDOS.read_uint8(nStart + sVersionId.length) === 0 &&
+                aVersions.indexOf(sVersionId) === -1) aVersions.push(sVersionId);
+        }
+        if (aVersions.length) {
+            sVersion = aVersions.join(", ");
+            sOptions = "DJGPP COFF object metadata";
+            bDetected = true;
+        }
+        return result();
+    }
+    return result();
+}

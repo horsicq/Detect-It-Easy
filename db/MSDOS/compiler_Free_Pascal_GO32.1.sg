@@ -1,0 +1,38 @@
+// Detect It Easy: detection rule file
+// Author: hors<horsicq@gmail.com>
+
+meta("compiler", "Free Pascal");
+
+function detect() {
+    if (!MSDOS.isOverlayPresent() || !MSDOS.compare("'go32stub'", 512)) return result();
+
+    var nSize = MSDOS.getSize();
+    var nCoff = MSDOS.getOverlayOffset();
+    if (nCoff > nSize - 20 || !MSDOS.compare("4C01", nCoff)) return result();
+
+    var nSections = MSDOS.read_uint16(nCoff + 2);
+    var nHeaders = nCoff + 20 + MSDOS.read_uint16(nCoff + 16);
+    if (!nSections || nSections > 96 || nHeaders + nSections * 40 > nSize) return result();
+
+    for (var i = 0; i < nSections; ++i) {
+        var nSection = nHeaders + i * 40;
+        if (!MSDOS.compare("'.data'000000", nSection)) continue;
+
+        var nData = nCoff + MSDOS.read_uint32(nSection + 20);
+        var nLength = MSDOS.read_uint32(nSection + 16);
+        if (nData < nHeaders + nSections * 40 || nLength < 44 || nLength > nSize - nData) return result();
+
+        // The GO32v2 compiler ID ends .data in the original 3.2.2 distribution.
+        var nId = nData + nLength - 44;
+        if (!MSDOS.compare("00000000", nId + 40)) return result();
+        var sId = MSDOS.getString(nId, 40);
+        if (/^FPC 3\.2\.2 \[\d{4}\/\d{2}\/\d{2}\] for i386 - Go32v2$/.test(sId)) {
+            sLang = "Pascal";
+            sVersion = "3.2.2";
+            sOptions = "GO32v2 runtime";
+            bDetected = true;
+        }
+        return result();
+    }
+    return result();
+}
