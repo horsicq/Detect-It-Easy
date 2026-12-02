@@ -1,0 +1,116 @@
+// Detect It Easy: detection rule file
+
+// Microsoft LINK-80 Software Reference, sections 1-7 and 1-8.
+// Validate the record bit stream through End File and permit final CP/M
+// sector padding. Several producers emit this object format.
+meta("format", "Microsoft-compatible REL");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 8 && nSize <= 0x100000 && extIs("rel")) {
+        var nFirstRecord = Binary.readByte(0) & 0xFE;
+        if (nFirstRecord === 0x80 || nFirstRecord === 0x84) {
+            bDetected = hasRelRecords(nSize);
+        }
+    }
+
+    return result();
+}
+
+function readRelBits(state, nWidth) {
+    var nByte = state.position >> 3;
+    var nShift = 8 - (state.position & 7) - nWidth;
+    state.position += nWidth;
+    if (state.position > state.limit) {
+        return -1;
+    }
+    var nValue = readRelByte(state, nByte);
+    if (nShift < 0) {
+        nValue = (nValue << 8) | readRelByte(state, nByte + 1);
+        nShift += 8;
+    }
+    return (nValue >> nShift) & ((1 << nWidth) - 1);
+}
+
+function readRelByte(state, nByte) {
+    if (state.cachedOffset !== nByte) {
+        state.cachedOffset = nByte;
+        state.cachedByte = Binary.readByte(nByte);
+    }
+    return state.cachedByte;
+}
+
+function readRelName(state, bAllowBlank) {
+    var nCount = readRelBits(state, 3);
+    if (nCount < 0 || state.position + nCount * 8 > state.limit) {
+        return false;
+    }
+    var bText = false;
+    for (var nIndex = 0; nIndex < nCount; nIndex++) {
+        var nCharacter = readRelBits(state, 8);
+        if (nCharacter < 0x20 || nCharacter > 0x7E) {
+            return false;
+        }
+        bText = bText || nCharacter !== 0x20;
+    }
+    return bText || bAllowBlank;
+}
+
+function hasRelRecords(nSize) {
+    var state = { position: 0, limit: nSize * 8, cachedOffset: -1, cachedByte: 0 };
+    var nModules = 0;
+    var bNamed = false;
+    var bPendingEntry = false;
+    var bLayout = false;
+    while (state.position + 7 <= state.limit) {
+        if (readRelBits(state, 1) === 0) {
+            if (!bNamed) {
+                return false;
+            }
+            state.position += 8;
+            continue;
+        }
+        if (readRelBits(state, 2) !== 0) {
+            if (!bNamed) {
+                return false;
+            }
+            state.position += 16;
+            continue;
+        }
+
+        var nControl = readRelBits(state, 4);
+        if (nControl === 15) {
+            return nModules > 0 && !bNamed && !bPendingEntry && bLayout &&
+                (nSize % 128 === 0 || Math.ceil(state.position / 8) === nSize);
+        }
+        if (nControl === 4 || nControl === 8 || (!bNamed && nControl !== 0 && nControl !== 2)) {
+            return false;
+        }
+        if (nControl >= 5) {
+            state.position += 18;
+            if (state.position > state.limit) {
+                return false;
+            }
+        }
+        if (nControl < 8 && !readRelName(state, nControl === 1 || nControl === 5)) {
+            return false;
+        }
+
+        if (nControl === 2) {
+            if (bNamed) {
+                return false;
+            }
+            bNamed = true;
+            bPendingEntry = false;
+        } else if (nControl === 0 && !bNamed) {
+            bPendingEntry = true;
+        } else if (nControl === 14) {
+            nModules++;
+            bNamed = false;
+            state.position = (state.position + 7) & ~7;
+        } else if (nControl === 10 || nControl === 11 || nControl === 13) {
+            bLayout = true;
+        }
+    }
+    return false;
+}

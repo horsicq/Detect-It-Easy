@@ -1,0 +1,78 @@
+// Detect It Easy: detection rule file
+// Intel hexadecimal object records, including the legacy zero-length EOF
+// record and Ctrl-Z end marker used by CP/M tools.
+
+meta("format", "Intel HEX");
+
+function detect() {
+    if (Binary.getSize() >= 24 && Binary.readByte(0) === 0x3A) {
+        bDetected = hasIntelHexRecords(Binary.getSize());
+    }
+    return result();
+}
+
+function hasIntelHexRecords(nSize) {
+    var nOffset = 0;
+    var bHasData = false;
+    while (nOffset + 11 <= nSize && Binary.readByte(nOffset) === 0x3A) {
+        var sCount = Binary.getString(nOffset + 1, 2);
+        if (!/^[0-9A-Fa-f]{2}$/.test(sCount)) {
+            return false;
+        }
+        var nCount = parseInt(sCount, 16);
+        var nLength = 10 + nCount * 2;
+        var nEnd = nOffset + 1 + nLength;
+        if (nEnd > nSize) {
+            return false;
+        }
+        var sRecord = Binary.getString(nOffset + 1, nLength);
+        if (sRecord.length !== nLength || !/^[0-9A-Fa-f]+$/.test(sRecord)) {
+            return false;
+        }
+        var nSum = 0;
+        for (var i = 0; i < nLength; i += 2) {
+            nSum += parseInt(sRecord.substring(i, i + 2), 16);
+        }
+        if ((nSum & 0xFF) !== 0) {
+            return false;
+        }
+
+        var nAddress = parseInt(sRecord.substring(2, 6), 16);
+        var nType = parseInt(sRecord.substring(6, 8), 16);
+        var nNext = skipIntelHexLineEnd(nEnd, nSize);
+        if (nCount === 0 && (nType === 0 || nType === 1)) {
+            return bHasData && hasIntelHexPadding(nNext, nSize);
+        }
+        if (nType === 0 && nCount > 0) {
+            bHasData = true;
+        } else if (nAddress !== 0 ||
+                   !(((nType === 2 || nType === 4) && nCount === 2) ||
+                     ((nType === 3 || nType === 5) && nCount === 4))) {
+            return false;
+        }
+        if (nNext === nEnd) {
+            return false;
+        }
+        nOffset = nNext;
+    }
+    return false;
+}
+
+function skipIntelHexLineEnd(nOffset, nSize) {
+    if (nOffset < nSize && Binary.readByte(nOffset) === 0x0D) {
+        ++nOffset;
+    }
+    if (nOffset < nSize && Binary.readByte(nOffset) === 0x0A) {
+        ++nOffset;
+    }
+    return nOffset;
+}
+
+function hasIntelHexPadding(nOffset, nSize) {
+    if (nOffset === nSize) {
+        return true;
+    }
+    // Bytes after a CP/M EOF marker belong to the same physical sector.
+    return Binary.readByte(nOffset) === 0x1A &&
+        (nSize - nOffset === 1 || (nSize % 128 === 0 && nSize - nOffset < 128));
+}

@@ -1,0 +1,208 @@
+// Detect It Easy: detection rule file
+// SLRNK User's Guide, Appendix A describes the byte-oriented native S-REL records.
+
+meta("format", "SLR Systems relocatable object (S-REL)");
+
+function slrNameEnd(nAt, nSize) {
+    for (var nLength = 0; nLength <= 16 && nAt + nLength < nSize; ++nLength) {
+        var nByte = Binary.readByte(nAt + nLength);
+        if (nByte === 0xff) {
+            return nAt + nLength + 1;
+        }
+        if (nByte < 0x21 || nByte > 0x7e) {
+            break;
+        }
+    }
+
+    return -1;
+}
+
+function slrFillExpression(nAt, nSize, nAreas, nExternals) {
+    var nDepth = 0;
+    var nLiteralHigh = -1;
+    while (nAt < nSize) {
+        var nTag = Binary.readByte(nAt++);
+        if (nTag >= 0x90 && nTag <= 0x9e) {
+            if ((nTag & 0x0f) >= nAreas || nAt + 2 > nSize) {
+                return null;
+            }
+            nLiteralHigh = nDepth === 0 && nTag === 0x90 ? Binary.readByte(nAt + 1) : -1;
+            nAt += 2;
+            ++nDepth;
+        } else if (nTag === 0x9f) {
+            if (nAt >= nSize) {
+                return null;
+            }
+            var nOrdinal = Binary.readByte(nAt++);
+            if (nOrdinal === 0) {
+                var nNameEnd = slrNameEnd(nAt, nSize);
+                if (nNameEnd <= nAt + 1) {
+                    return null;
+                }
+                nAt = nNameEnd;
+            } else if (nOrdinal > nExternals) {
+                return null;
+            }
+            nLiteralHigh = -1;
+            ++nDepth;
+        } else if (nTag === 0xfc) {
+            // External declarations can occur between an expression's pushes.
+            nAt = slrNameEnd(nAt, nSize);
+            if (nAt < 0 || ++nExternals > 255) {
+                return null;
+            }
+        } else if ((nTag >= 0xb0 && nTag <= 0xb9) || nTag === 0xbf) {
+            if (nDepth < 2 || (nTag === 0xbf && (nAt >= nSize || Binary.readByte(nAt++) > 5))) {
+                return null;
+            }
+            nLiteralHigh = -1;
+            --nDepth;
+        } else if (nTag >= 0xba && nTag <= 0xbd) {
+            if (nDepth === 0) {
+                return null;
+            }
+            nLiteralHigh = -1;
+        } else if (nTag === 0xf4) {
+            // A lone literal has a known byte range. Symbolic values depend on linkage.
+            if (nDepth !== 1 || nAt + 2 > nSize || (nLiteralHigh > 0 && nLiteralHigh !== 0xff)) {
+                return null;
+            }
+            var nCount = Binary.readWord(nAt);
+            return nCount === 0 ? null : { end: nAt + 2, count: nCount, externals: nExternals };
+        } else {
+            return null;
+        }
+    }
+    return null;
+}
+
+function isSlrObject() {
+    var nSize = Binary.getSize();
+    if (nSize < 11 || Binary.readByte(0) !== 0xf9) {
+        return false;
+    }
+
+    var nAt = slrNameEnd(1, nSize);
+    if (nAt < 0 || nAt + 4 >= nSize) {
+        return false;
+    }
+
+    // Module header provides the two relocatable area sizes. Absolute addresses are 16-bit.
+    var aLimits = [0x10000, Binary.readWord(nAt), Binary.readWord(nAt + 2)];
+    var nArea = 1;
+    var nAddress = 0;
+    var nExternals = 0;
+    var bEntryDefinitions = true;
+    var bCommonDefinitions = true;
+    nAt += 4;
+
+    while (nAt < nSize) {
+        var nTag = Binary.readByte(nAt++);
+        var nType = nTag & 0x0f;
+        var nOutput = 0;
+
+        if (nTag < 0x80) {
+            nOutput = nTag + 1;
+            nAt += nOutput;
+        } else if (nTag >= 0x80 && nTag <= 0x82) {
+            nAt += 2;
+            nOutput = 2;
+        } else if (nTag === 0x8f) {
+            if (nAt >= nSize) {
+                return false;
+            }
+            var nExternal = Binary.readByte(nAt++);
+            if (nExternal === 0 || nExternal > nExternals) {
+                return false;
+            }
+            nOutput = 2;
+        } else if (nTag >= 0x90 && nTag <= 0x9f) {
+            // Z80ASM Plus finishes a DS/DEFS fill expression with F4 and a byte count.
+            var fill = slrFillExpression(nAt - 1, nSize, aLimits.length, nExternals);
+            if (fill === null) {
+                return false;
+            }
+            nAt = fill.end;
+            nOutput = fill.count;
+            nExternals = fill.externals;
+        } else if (nTag >= 0xa0 && nTag <= 0xae) {
+            if (nType >= aLimits.length || nAt + 2 > nSize) {
+                return false;
+            }
+            nArea = nType;
+            nAddress = Binary.readWord(nAt);
+            nAt += 2;
+        } else if (nTag === 0xf7) {
+            nAt += 4;
+        } else if (nTag === 0xfb) {
+            nAt = slrNameEnd(nAt, nSize);
+            if (!bCommonDefinitions || aLimits.length >= 15 || nAt < 0 || nAt + 2 > nSize) {
+                return false;
+            }
+            aLimits.push(Binary.readWord(nAt));
+            nAt += 2;
+        } else if (nTag === 0xfa || nTag === 0xfc || nTag === 0xfd) {
+            nAt = slrNameEnd(nAt, nSize);
+            if (nAt < 0) {
+                return false;
+            }
+            if (nTag === 0xfa) {
+                if (!bEntryDefinitions || nAt + 3 > nSize) {
+                    return false;
+                }
+                var nEntryArea = Binary.readByte(nAt);
+                if (nEntryArea > 2 || Binary.readWord(nAt + 1) > aLimits[nEntryArea]) {
+                    return false;
+                }
+                nAt += 3;
+            } else if (nTag === 0xfc && ++nExternals > 255) {
+                return false;
+            }
+        } else if (nTag === 0xfe) {
+            if (nAt + 4 > nSize) {
+                return false;
+            }
+            var nStartArea = Binary.readByte(nAt);
+            if (nStartArea > 2 || Binary.readWord(nAt + 1) > aLimits[nStartArea] ||
+                Binary.readByte(nAt + 3) !== 0xff) {
+                return false;
+            }
+
+            // Z80ASM Plus can zero-fill to a two-sector boundary.
+            nAt += 4;
+            var nPadding = nSize - nAt;
+            var nAlignment = nPadding < 128 ? 128 : 256;
+            if (nPadding >= nAlignment || (nPadding !== 0 && nSize % nAlignment !== 0)) {
+                return false;
+            }
+            while (nAt < nSize) {
+                var nPad = Binary.readByte(nAt++);
+                if (nPad !== 0 && (nAlignment === 256 || nPad !== 0x1a)) {
+                    return false;
+                }
+            }
+            return true;
+        } else {
+            // Recognize standalone modules with fully validated load and relocation records.
+            return false;
+        }
+
+        if (nTag !== 0xfa) {
+            bEntryDefinitions = false;
+        }
+        if (nTag !== 0xfa && nTag !== 0xfb) {
+            bCommonDefinitions = false;
+        }
+        nAddress += nOutput;
+        if (nAt > nSize || nAddress > aLimits[nArea]) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
+function detect() {
+    bDetected = isSlrObject();
+    return result();
+}
