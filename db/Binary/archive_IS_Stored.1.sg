@@ -1,4 +1,5 @@
 // Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
 
 // Fixed Atari wrapper and positional PE32 variants from xxfclib is_stored.
 meta("archive", "IS Stored");
@@ -305,7 +306,23 @@ function storedHtml(size) {
     return text.indexOf("<head>") > 0 && text.indexOf("<body") > 0 && /<\/html>\s*$/.test(text);
 }
 
+
+function storedWindowsWrite(size) {
+    if (size < 256 || size % 128 !== 0 || storedWord(0) !== 0xbe31 ||
+        storedWord(2) !== 0 || storedWord(4) !== 0xab00 || storedWord(0x60) * 128 !== size) return false;
+
+    var textEnd = storedDword(0x0e);
+    var paragraphs = storedWord(0x12);
+    var sections = storedWord(0x16);
+    var sectionTable = storedWord(0x18);
+    var pageTable = storedWord(0x1a);
+    var fonts = storedWord(0x1c);
+    return textEnd >= 128 && paragraphs >= Math.ceil(textEnd / 128) && paragraphs <= sections &&
+        storedWord(0x14) === sections && sections <= sectionTable && sectionTable <= pageTable &&
+        pageTable <= fonts && fonts < size / 128;
+}
 function storedOtherPayload(size) {
+    if (storedWindowsWrite(size)) return "wrapped Windows Write document";
     if (storedBmp(size)) return "wrapped 24-bit BMP";
     if (storedBink(size)) return "wrapped Bink video";
     if (storedSmacker(size)) return "wrapped Smacker video";

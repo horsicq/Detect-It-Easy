@@ -1,5 +1,6 @@
 // Detect It Easy: detection rule file
 // Authors: hypn0 <hypn0@mail.ru>, Kaens (TG@kaens), LinXP
+// Author: hors <horsicq@gmail.com>
 
 meta("archive", "");
 
@@ -151,6 +152,75 @@ function detect() {
             offset++;
         }
         return true;
+    }
+
+    function isCompressedSaveDskF() {
+        var size = Binary.getSize();
+        if (size < 256 || !Binary.compare("AA5A") || Binary.read_uint16(4, _LE) !== 512) return false;
+        var cylinders = Binary.read_uint16(24, _LE), heads = Binary.read_uint16(26, _LE);
+        var trackSectors = Binary.read_uint16(28, _LE), sectors = Binary.read_uint16(34, _LE);
+        var total = cylinders * heads * trackSectors;
+        var comment = Binary.read_uint16(36, _LE), offset = Binary.read_uint16(38, _LE);
+        if (!cylinders || cylinders > 255 || !heads || heads > 4 || !trackSectors || trackSectors > 63 ||
+            !sectors || sectors > total || comment < 40 || offset <= comment || offset + 3 > size ||
+            Binary.readByte(offset - 1) !== 0 || size - offset >= sectors * 512) return false;
+
+        // A 512-byte prefix fits before SaveDskF's fixed 12-bit dictionary
+        // can fill and start recycling entries.
+        var table = [''], data = '', previous = '', bit = 0;
+        for (var i = 0; i < 256; ++i) table.push(String.fromCharCode(i));
+        while (data.length < 512 && offset + 1 < size) {
+            var word = (Binary.readByte(offset) << 8) | Binary.readByte(offset + 1);
+            var code = bit ? word & 0x0fff : word >>> 4;
+            offset += bit ? 2 : 1;
+            bit = !bit;
+            if (code === 0 || code > table.length || (code === table.length && !previous)) return false;
+            var value = code === table.length ? previous + previous.charAt(0) : table[code];
+            data += value;
+            if (previous) table.push(previous + value.charAt(0));
+            previous = value;
+        }
+        if (data.length < 512 || data.charCodeAt(510) !== 0x55 || data.charCodeAt(511) !== 0xaa) return false;
+        var jump = data.charCodeAt(0);
+        if (jump !== 0xe9 && (jump !== 0xeb || data.charCodeAt(2) !== 0x90)) return false;
+
+        function boot16(at) {
+            return data.charCodeAt(at) | (data.charCodeAt(at + 1) << 8);
+        }
+        return boot16(11) === 512 && boot16(14) === Binary.read_uint16(8, _LE) &&
+            data.charCodeAt(16) === Binary.readByte(10) && boot16(17) === Binary.read_uint16(11, _LE) &&
+            boot16(19) === total && data.charCodeAt(21) === Binary.readByte(2) &&
+            boot16(22) === Binary.readByte(17) && boot16(24) === trackSectors && boot16(26) === heads;
+    }
+
+    function isTruncatedBIGF() {
+        var size = Binary.getSize();
+        if (size < 40 || !Binary.compare("'BIGF'") || Binary.compare("'BIGF'00'ZBL'")) return false;
+        var declared = Binary.read_uint32(4, _BE), count = Binary.read_uint32(8, _BE);
+        var dataStart = Binary.read_uint32(12, _BE);
+        if (declared <= size || count < 3 || count > 65536 ||
+            dataStart >= size || dataStart < 16 + count * 10) return false;
+
+        // A complete directory can identify a cut container if its members
+        // account for every byte of the declared data range.
+        var position = 16, expected = dataStart;
+        for (var i = 0; i < count; ++i) {
+            if (position + 10 > dataStart) return false;
+            var offset = Binary.read_uint32(position, _BE);
+            var length = Binary.read_uint32(position + 4, _BE);
+            if (offset !== expected || length === 0 || length > declared - offset) return false;
+            expected = offset + length;
+            position += 8;
+            var begin = position;
+            while (position < dataStart && position - begin <= 260 && Binary.readByte(position) !== 0) {
+                var byte = Binary.readByte(position);
+                if (byte < 0x20 || byte >= 0x7f) return false;
+                ++position;
+            }
+            if (position === begin || position === dataStart || position - begin > 260) return false;
+            ++position;
+        }
+        return position === dataStart && expected === declared;
     }
 
     function isMSKN2() {
@@ -333,6 +403,10 @@ function detect() {
     } else if (Binary.compare("aa59f0000002")) {
         bDetected = true;
         sName = "SaveDskF";
+    } else if (isCompressedSaveDskF()) {
+        bDetected = true;
+        sName = "SaveDskF";
+        sOptions = "LZW-compressed FAT image";
     } else if (Binary.getSize() >= 26 && Binary.compare("'AlB'1aff0a0d00'PhIn'000004'FVer'000101")) {
         bDetected = true;
         sName = "BeOS package";
@@ -340,6 +414,10 @@ function detect() {
     } else if (isBIGF()) {
         bDetected = true;
         sName = "BIGF";
+    } else if (isTruncatedBIGF()) {
+        bDetected = true;
+        sName = "BIGF";
+        sOptions = "Truncated archive";
     } else if (Binary.compare("01ca'Copyright (c) Genus Microprogramming, Inc.'")) {
         bDetected = true;
         sName = "GXL";

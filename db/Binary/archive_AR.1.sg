@@ -1,5 +1,6 @@
 // Detect It Easy: detection rule file
 // Author: LinXP
+// Author: hors <horsicq@gmail.com>
 // Status: WIP
 // doc-ref: https://en.wikipedia.org/wiki/Ar_(Unix)
 includeScript("archive-file");
@@ -38,6 +39,30 @@ function detect() {
         sVersion = sArch;
     }
 
+    function isTruncatedBsdSymbolTable(nDeclaredSize, nSize) {
+        var nDataOffset = 68;
+        var nRecordSize = 8;
+        var nRecordsToCheck = 8;
+        if (nSize < nDataOffset + 4 + nRecordSize * nRecordsToCheck) return false;
+
+        // The big-endian BSD table stores 32-bit string and archive member offsets.
+        var nTableSize = Binary.read_uint32(nDataOffset, _BE);
+        var nStringCapacity = nDeclaredSize - nTableSize - 8;
+        if (nTableSize < nRecordSize * nRecordsToCheck || nTableSize % nRecordSize || nStringCapacity <= 0) return false;
+
+        var nFirstMember = nDataOffset + nDeclaredSize + (nDeclaredSize % 2);
+        var nPreviousMember = nFirstMember;
+        for (var i = 0; i < nRecordsToCheck; i++) {
+            var nRecordOffset = nDataOffset + 4 + i * nRecordSize;
+            var nStringOffset = Binary.read_uint32(nRecordOffset, _BE);
+            var nMemberOffset = Binary.read_uint32(nRecordOffset + 4, _BE);
+            if (i === 0 && (nStringOffset !== 0 || nMemberOffset !== nFirstMember)) return false;
+            if (nStringOffset >= nStringCapacity || nMemberOffset % 2 || nMemberOffset < nPreviousMember) return false;
+            nPreviousMember = nMemberOffset;
+        }
+        return true;
+    }
+
     if (Binary.compare("'!<arch>'0A")) {
         var nSize = Binary.getSize();
         var nOffset = 8;
@@ -49,7 +74,14 @@ function detect() {
             var sLen = Binary.getString(nOffset + 0x30, 0x0A).trim();
             if (!/^\d+$/.test(sLen)) break;
             nFileSize = parseInt(sLen, 10);
-            if (isNaN(nFileSize) || nFileSize < 0 || nFileSize > nSize - (nOffset + 60)) break;
+            if (isNaN(nFileSize) || nFileSize < 0) break;
+            if (nFileSize > nSize - (nOffset + 60)) {
+                if (nItemCount === 0 && sFileName === "__.SYMDEF" && isTruncatedBsdSymbolTable(nFileSize, nSize)) {
+                    bDetected = true;
+                    sOption("Truncated BSD symbol table");
+                }
+                break;
+            }
             bDetected = true;
             nOffset += 60;
             switch (sFileName) {
@@ -63,7 +95,7 @@ function detect() {
             nItemCount += 1;
         }
 
-        if (bDetected && Binary.isVerbose()) sOption(Archive.contents()); // TODO: parse DIR\FILES
+        if (nItemCount > 0 && Binary.isVerbose()) sOption(Archive.contents()); // TODO: parse DIR\FILES
     }
 
     function ParseDebInfo() {

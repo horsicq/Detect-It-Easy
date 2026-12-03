@@ -1,5 +1,6 @@
 // Detect It Easy: detection rule file
 // Author: Kaens (TG@kaens)
+// Author: hors <horsicq@gmail.com>
 // Mostly from the all-encompassing https://github.com/temisu/ancient
 //Lots of these formats have very shaky signatures, and some won't even have decompression errors...
 
@@ -213,6 +214,42 @@ cccc = [ // They often repeat the other detections below, but more standardised.
 	if(!bDetected && isDMS()) {
 		sName = "Disk Masher System (DMS.)"; sVersion = sversion;
 		if(X.isVerbose()) sOptions = "unp.sz:"+unpsz+" sz:"+outSz(sz); bDetected = 1
+	}
+
+	// Fall back when the descriptor walk above meets corruption. Require a
+	// valid archive header and two independently checked track records.
+	function countValidDMSTracks() {
+		var nSize = X.Sz();
+		if (nSize < 98 || _CRC16(4, 50, 0) !== X.U16(54, _BE)) return 0;
+
+		var nOffset = 56;
+		var nTracks = 0;
+		var bDamaged = false;
+		while (nOffset < nSize && nTracks < 200) {
+			if (nOffset + 20 > nSize || !X.c("'TR'", nOffset) || X.U8(nOffset + 13) > 6 ||
+				_CRC16(nOffset, 18, 0) !== X.U16(nOffset + 18, _BE)) {
+				bDamaged = true;
+				break;
+			}
+			var nLength = X.U16(nOffset + 6, _BE);
+			if (nLength > nSize - nOffset - 20 ||
+				(nLength ? _CRC16(nOffset + 20, nLength, 0) : 0) !== X.U16(nOffset + 16, _BE)) {
+				bDamaged = true;
+				break;
+			}
+			nOffset += 20 + nLength;
+			++nTracks;
+		}
+		if (nTracks < 2) return 0;
+		return bDamaged ? -nTracks : nTracks;
+	}
+	if (!bDetected && X.c("'DMS!'")) {
+		var nTrackCount = countValidDMSTracks();
+		if (nTrackCount) {
+			sName = "Disk Masher System (DMS.)";
+			if (nTrackCount < 0) sOptions = "Damaged after " + (-nTrackCount) + " valid track records";
+			bDetected = true;
+		}
 	}
 
 	function isFreeze() {

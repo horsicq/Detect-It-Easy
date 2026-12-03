@@ -1,23 +1,27 @@
 // Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
 
 // Commodore PRG with one BASIC line whose SYS target is the assembled code
 // directly after the line terminator and end of the BASIC program.
 meta("format", "Commodore BASIC loader");
 
 function detect() {
-    var nSize = Binary.getSize();
-    if (nSize <= 16) return result();
+    var size = Binary.getSize();
+    if (size <= 14 || !Binary.compare("9E", 6)) return result();
 
-    var nLoad = Binary.read_uint16(0, _LE);
-    if ((nLoad != 0x0401 && nLoad != 0x0801) || nSize - 2 > 0x10000 - nLoad ||
-            Binary.read_uint16(2, _LE) != nLoad + 12 || Binary.read_uint16(4, _LE) > 63999 ||
-            !Binary.compare("9E28", 6) || !Binary.compare("29000000", 12)) {
-        return result();
-    }
+    var load = Binary.read_uint16(0, _LE);
+    if ((load !== 0x0401 && load !== 0x0801) || size - 2 > 0x10000 - load ||
+            Binary.read_uint16(4, _LE) > 63999) return result();
 
-    var sSys = Binary.getString(8, 4);
-    if (/^[0-9]{4}$/.test(sSys) && parseInt(sSys, 10) == nLoad + 14) {
-        sOptions = nLoad == 0x0401 ? "load address $0401" : "load address $0801";
+    var parenthesized = Binary.compare("28", 7);
+    var argument = parenthesized ? 8 : 7;
+    var lineEnd = parenthesized ? 13 : 11;
+    if (size <= lineEnd + 3 || (parenthesized && !Binary.compare("29", 12)) ||
+            Binary.read_uint16(2, _LE) !== load + lineEnd - 1 || !Binary.compare("000000", lineEnd)) return result();
+
+    var sys = Binary.getString(argument, 4);
+    if (/^[0-9]{4}$/.test(sys) && parseInt(sys, 10) === load + lineEnd + 1) {
+        sOptions = load === 0x0401 ? "load address $0401" : "load address $0801";
         bDetected = true;
     }
     return result();
