@@ -1,0 +1,52 @@
+// Detect It Easy: detection rule file
+// WinSFX Win16 carries a branded DOS header and a checksummed LHA overlay.
+
+includeScript("lha-sfx-version");
+
+meta("sfx", "LZH");
+
+function _winSfxNeImageEnd() {
+    var size = NE.getSize();
+    var neHeader = NE.read_uint32(0x3c);
+    if (neHeader < 64 || neHeader > size - 64) return -1;
+
+    var resourceTable = neHeader + NE.read_uint16(neHeader + 0x24);
+    var tableEnd = neHeader + NE.read_uint16(neHeader + 0x26);
+    if (resourceTable < neHeader + 64 || resourceTable + 2 >= tableEnd || tableEnd > size) return -1;
+
+    var shift = NE.read_uint16(resourceTable);
+    if (shift > 15) return -1;
+    var alignment = 1 << shift;
+    var imageEnd = NE.getOverlayOffset();
+    for (var entry = resourceTable + 2; entry + 2 <= tableEnd;) {
+        if (NE.read_uint16(entry) === 0) return imageEnd;
+        if (entry + 8 > tableEnd) return -1;
+
+        var count = NE.read_uint16(entry + 2);
+        entry += 8;
+        if (count > Math.floor((tableEnd - entry) / 12)) return -1;
+        for (var index = 0; index < count; index++, entry += 12) {
+            var end = (NE.read_uint16(entry) + NE.read_uint16(entry + 2)) * alignment;
+            if (end > size) return -1;
+            imageEnd = Math.max(imageEnd, end);
+        }
+    }
+    return -1;
+}
+function detect() {
+    if (!NE.compare("'LHA'27's SFX '", 0x24) || !NE.isOverlayPresent()) return result();
+    var overlay = _winSfxNeImageEnd();
+    if (!_lhaSfxHasLevelZeroMember(NE, overlay) ||
+        !NE.isSignaturePresent(0, Math.min(overlay, 4096), "'Micco'")) return result();
+
+    sOptions = "WinSFX";
+    bDetected = true;
+    var limit = Math.min(overlay, 65536);
+    var banner = NE.findSignature(0, limit, "'LZH SFX V'");
+    if (banner !== -1) {
+        var versionOffset = banner + 9;
+        var version = /^\d+\.\d+\.w16\.\d+\b/.exec(NE.getString(versionOffset, Math.min(32, limit - versionOffset)));
+        if (version) sVersion = version[0];
+    }
+    return result();
+}

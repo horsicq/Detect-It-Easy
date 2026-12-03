@@ -1,0 +1,57 @@
+// Detect It Easy: helpers for LHA/LHarc SFX banner versions.
+
+function _lhaSfxHasLevelZeroMember(file, offset) {
+    var size = file.getSize();
+    if (offset < 0 || offset > size - 24 || !file.compare("'-lh'..'-'", offset + 2)) return false;
+
+    var headerLength = file.read_uint8(offset);
+    var nameLength = file.read_uint8(offset + 21);
+    if (file.read_uint8(offset + 20) !== 0 || headerLength < 22 + nameLength || headerLength > size - offset - 2) return false;
+
+    var checksum = 0;
+    for (var index = offset + 2; index < offset + 2 + headerLength; index++) {
+        checksum = (checksum + file.read_uint8(index)) & 0xff;
+    }
+    return checksum === file.read_uint8(offset + 1);
+}
+
+function _lhaSfxDosBannerVersion(file) {
+    // The short jump, followed by 0x0020, positions the DOS LHA banner at 0x24.
+    if (!file.compare("eb..2000'LH'", 0x20)) return "";
+    var banner = /^(?:LH[Aa]?)'s SFX +(2\.\d{2}) *([SL]) \(c\) *(?:Yoshi, *19\d{2}|19\d{2}, *Yoshi)\b/.exec(file.getString(0x24, 48));
+    if (!banner) return "";
+
+    var imageSize = _lhaSfxDosImageSize(file);
+    if (!_lhaSfxHasLevelZeroMember(file, imageSize)) return "";
+    return banner[1] + banner[2];
+}
+
+function _lhaSfxComBannerVersion(file) {
+    if (!file.compare("eb......2024")) return "";
+    var text = file.getString(4, 48);
+    var banner = /^ \$LHarc's SFX (1\.\d{2}[a-z]?[SL]) \(c\) *Yoshi,? *19\d{2}\b/.exec(text);
+    if (banner && _lhaSfxHasLevelZeroMember(file, 1263)) return banner[1];
+    if (/^ \$SFX of LHarc 1\.00 \(c\) *Yoshi,? *1989\b/.test(text) && _lhaSfxHasLevelZeroMember(file, 1290)) return "1.00";
+    return "";
+}
+
+function _lhaSfxDosImageSize(file) {
+    var pages = file.read_uint16(4);
+    var lastPageBytes = file.read_uint16(2);
+    if (pages === 0 || lastPageBytes >= 512) return -1;
+    return (pages - 1) * 512 + (lastPageBytes || 512);
+}
+
+function _lharcSfxDosBannerVersion(file) {
+    if (!file.compare("e9....2000'LHarc'", 0x20)) return "";
+    var banner = /^LHarc's SFX (1\.\d{2}[a-z]?[SL]) \(c\) *Yoshi,? *19\d{2}\b/.exec(file.getString(0x25, 48));
+    if (!banner) return "";
+
+    var imageSize = _lhaSfxDosImageSize(file);
+    if (imageSize < 0) return "";
+    // Converted LHarc executables can report the image end a few bytes early.
+    for (var offset = imageSize; offset <= imageSize + 3; offset++) {
+        if (_lhaSfxHasLevelZeroMember(file, offset)) return banner[1];
+    }
+    return "";
+}

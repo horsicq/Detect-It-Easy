@@ -1,0 +1,32 @@
+// Detect It Easy: detection rule file
+// Eschalon Setup ARCV 1.00/1.10 (xxfclib installer/arcv).
+
+meta("archive", "ARCV");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 64 || !Binary.compare("'ARCV'")) return result();
+
+    var nVersion = Binary.read_uint16(4, _LE);
+    if (nVersion !== 0x0100 && nVersion !== 0x0110) return result();
+
+    var nNameSize = Binary.read_uint8(12);
+    var nHeaderSize = Binary.read_uint16(6, _LE);
+    var nFields = 13 + nNameSize;
+    if (nNameSize === 0 || nNameSize > 240 || nHeaderSize !== nFields + 34 || nHeaderSize + 16 > nSize) return result();
+    if (!Binary.compare("'CHNK'", nHeaderSize)) return result();
+
+    var nRawSize = Binary.read_uint32(nFields, _LE);
+    var nPackedSize = Binary.read_uint32(nFields + 4, _LE);
+    var nChunkHeaderSize = Binary.read_uint16(nHeaderSize + 6, _LE);
+    if (nRawSize === 0 || nRawSize > 0x40000000 || nPackedSize === 0 || nPackedSize > 0x40000000 ||
+        nChunkHeaderSize < 16 || nChunkHeaderSize > 4096 || nPackedSize !== Binary.read_uint32(nHeaderSize + 12, _LE) ||
+        nHeaderSize + nChunkHeaderSize + nPackedSize > nSize) return result();
+
+    var nFirstNameByte = Binary.read_uint8(13);
+    if (nFirstNameByte < 0x20 || nFirstNameByte === 0x7f) return result();
+
+    sVersion = nVersion === 0x0100 ? "1.00" : "1.10";
+    bDetected = true;
+    return result();
+}

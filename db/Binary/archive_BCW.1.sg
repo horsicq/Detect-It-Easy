@@ -1,0 +1,37 @@
+// Detect It Easy: detection rule file
+// SuperBase / Software Publishing BCW installer payloads (xxfclib installer/bcw).
+
+meta("archive", "BCW");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 14 || !Binary.compare("0A141E28")) return result();
+
+    var nOffset = 4;
+    var nPathLength = 0;
+    for (var nDepth = 0; nDepth <= 32 && nOffset < nSize; nDepth++) {
+        var nKind = Binary.read_uint8(nOffset++);
+        if (nKind !== 1 && nKind !== 2) return result();
+
+        var nNameStart = nOffset;
+        var nNameEnd = Math.min(nSize, nNameStart + 1024 - nPathLength);
+        while (nOffset < nNameEnd) {
+            var nByte = Binary.read_uint8(nOffset);
+            if (nByte === 0) break;
+            if (nByte < 0x20 || nByte === 0x7f) return result();
+            nOffset++;
+        }
+        if (nOffset === nNameStart || nOffset === nNameEnd) return result();
+        nPathLength += nOffset - nNameStart + 1;
+        nOffset++;
+
+        if (nKind === 1) {
+            if (nOffset + 7 > nSize) return result();
+            var nCodes = Binary.read_uint16(nOffset + 4, _LE) | (Binary.read_uint8(nOffset + 6) << 16);
+            bDetected = (nCodes & 0x100) === 0 && ((nCodes >> 9) & 0x1ff) <= 0x102;
+            return result();
+        }
+    }
+
+    return result();
+}

@@ -1,0 +1,35 @@
+// Detect It Easy: detection rule file
+// Artisoft ARTIPACK (xxfclib archive/artipack) uses a fixed directory at EOF.
+
+meta("archive", "ARTIPACK");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 70 || !Binary.compare("'ARTIPACK'0001")) return result();
+
+    var nCount = Binary.read_uint16(10, _LE);
+    var nDirectory = Binary.read_uint32(12, _LE);
+    if (nCount === 0 || nDirectory < 36 || nDirectory + nCount * 34 !== nSize) return result();
+
+    function getMemberEnd(nRecord) {
+        var nOffset = Binary.read_uint32(nRecord + 14, _LE);
+        var nPackedSize = Binary.read_uint32(nRecord + 22, _LE);
+        if (nOffset < 32 || nPackedSize < 4 || nOffset + nPackedSize > nDirectory ||
+            Binary.read_uint32(nOffset, _LE) !== Binary.read_uint32(nRecord + 18, _LE)) return -1;
+
+        var sMemberName = Binary.getString(nRecord, 13);
+        if (!/^[\x21-\x7e]+$/.test(sMemberName) || /[\\/:]/.test(sMemberName) || sMemberName === "." || sMemberName === "..") return -1;
+        return nOffset + nPackedSize;
+    }
+
+    if (Binary.read_uint32(nDirectory + 14, _LE) !== 32) return result();
+    var nFirstEnd = getMemberEnd(nDirectory);
+    if (nFirstEnd < 0) return result();
+    if (nCount === 1) {
+        bDetected = nFirstEnd === nDirectory;
+    } else {
+        var nLastRecord = nSize - 34;
+        bDetected = Binary.read_uint32(nLastRecord + 14, _LE) >= nFirstEnd && getMemberEnd(nLastRecord) === nDirectory;
+    }
+    return result();
+}

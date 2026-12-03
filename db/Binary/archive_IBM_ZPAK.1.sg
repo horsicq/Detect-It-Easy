@@ -1,0 +1,38 @@
+// Detect It Easy: detection rule file
+// IBM ZPAK directory and packed stream layout (xxfclib archive/ibmzpak).
+
+meta("archive", "IBM ZPAK");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 100 || !Binary.compare("'-ZPAK'000100")) return result();
+
+    var nCount = Binary.read_uint16(nSize - 2, _LE);
+    if (nCount === 0) return result();
+
+    function checkDirectory(nNameSize) {
+        var nEntrySize = nNameSize + 8;
+        var nDirectory = nSize - 2 - nCount * nEntrySize;
+        if (nDirectory < 8 + nCount * 3) return false;
+
+        var nData = 8;
+        for (var nEntry = nDirectory; nEntry < nSize - 2; nEntry += nEntrySize) {
+            var nPacked = Binary.read_uint32(nEntry + nNameSize, _LE);
+            if (nPacked < 3 || nData + nPacked > nDirectory || Binary.read_uint8(nData) > 1) return false;
+            var nDictionaryBits = Binary.read_uint8(nData + 1);
+            if (nDictionaryBits < 4 || nDictionaryBits > 6) return false;
+
+            var sMemberName = Binary.getString(nEntry, nNameSize);
+            if (!sMemberName.trim() || sMemberName.length >= nNameSize || /[^\x20-\x7e]|[/:*?"<>|]/.test(sMemberName) ||
+                !Binary.compare("00".repeat(nNameSize - sMemberName.length), nEntry + sMemberName.length)) return false;
+            nData += nPacked;
+        }
+        return nData === nDirectory;
+    }
+
+    if (checkDirectory(80) || checkDirectory(79)) {
+        sVersion = "1";
+        bDetected = true;
+    }
+    return result();
+}

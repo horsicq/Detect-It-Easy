@@ -1,0 +1,38 @@
+// Detect It Easy: detection rule file
+// Crusher! ARQ member chain with an optional 12-byte container header (xxfclib archive/arq).
+
+meta("archive", "ARQ");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 83) return result();
+
+    var nMember = 0;
+    if (Binary.compare("67570402")) {
+        if (nSize < 95 || Binary.read_uint32(8, _LE) !== 0) return result();
+        nMember = 12;
+    }
+    if (!Binary.compare("67570401", nMember)) return result();
+
+    var nSignature = Binary.read_uint8(nMember + 4);
+    var nNameSize = Binary.read_uint16(nMember + 6, _LE);
+    var nTrailer = nMember + 8 + nNameSize;
+    var nData = nTrailer + 33;
+    if ((nSignature !== 0x30 && nSignature !== 0x31) || nNameSize === 0 || nNameSize > 4096 || nData + 41 > nSize) return result();
+
+    var nPackedSize = Binary.read_uint32(nTrailer + 10, _LE);
+    var nMethod = Binary.read_uint8(nTrailer + 22);
+    var nNext = nData + nPackedSize;
+    if (nNext + 41 > nSize || (nMethod !== 1 && nMethod !== 2) ||
+        (nMethod === 1 && nPackedSize !== Binary.read_uint32(nTrailer + 14, _LE)) ||
+        Binary.read_uint32(nTrailer + 6, _LE) !== 0 || !Binary.compare("0000000000000000", nTrailer + 25) ||
+        !Binary.compare("67570401", nNext)) return result();
+
+    var nNextSignature = Binary.read_uint8(nNext + 4);
+    var nNextNameSize = Binary.read_uint16(nNext + 6, _LE);
+    if ((nNextSignature !== 0x30 && nNextSignature !== 0x31) || nNextNameSize > 4096 || nNext + 41 + nNextNameSize > nSize) return result();
+
+    var sMemberName = Binary.getString(nMember + 8, nNameSize);
+    if (sMemberName.length === nNameSize && /^[\x20-\x7e]+$/.test(sMemberName)) bDetected = true;
+    return result();
+}

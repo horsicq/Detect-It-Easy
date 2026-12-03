@@ -1,0 +1,63 @@
+// Detect It Easy: detection rule file
+// Amiga-Magazin AMPK v1-v4. Layout corroborated by xxfclib's AMPK reader.
+meta("archive", "Amiga-Magazin AMPK");
+
+function isAMPKName(offset, length, size) {
+    if (length === 0 || offset + length > size) return false;
+
+    for (var index = offset; index < offset + length; index++) {
+        var byte = Binary.read_uint8(index);
+        if (byte < 0x20 || byte === 0x7f || byte === 0x2f || byte === 0x5c) return false;
+    }
+
+    return true;
+}
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 40 || !Binary.compare("'AMPK'")) return result();
+
+    var version = Binary.read_uint8(4);
+    if (version < 1 || version > 4 || Binary.read_uint8(5) !== 0) return result();
+
+    var fileCount = Binary.read_uint16(8, _BE);
+    var unpackedSize = Binary.read_uint32(10, _BE);
+    var packedSize = Binary.read_uint32(14, _BE);
+    if (fileCount === 0 || unpackedSize === 0 || packedSize === 0 || packedSize > size - 20 ||
+        size - packedSize < fileCount * 25 || unpackedSize < Math.floor(packedSize / 4)) return result();
+
+    // Check a bounded sequence of directory records before the first file.
+    var offset = 20;
+    var depth = 0;
+    for (var record = 0; record < 128 && offset + 6 <= size; record++) {
+        var type = Binary.read_uint8(offset);
+        if (type === 1) {
+            var directoryLength = Binary.read_uint8(offset + 1);
+            if (depth === 64 || !isAMPKName(offset + 6, directoryLength, size)) return result();
+            offset += 6 + directoryLength;
+            depth++;
+        } else if (type === 0) {
+            if (depth === 0 || !Binary.compare("000000000000", offset)) return result();
+            offset += 6;
+            depth--;
+        } else {
+            break;
+        }
+    }
+    if (offset + 25 > size || Binary.read_uint8(offset) !== 2 || Binary.read_uint32(offset + 2, _BE) !== 0) return result();
+
+    var nameLength = Binary.read_uint8(offset + 1);
+    var trailer = offset + 6 + nameLength;
+    if (trailer + 18 > size || !isAMPKName(offset + 6, nameLength, size)) return result();
+
+    var method = Binary.read_uint8(trailer + 8);
+    var dataOffset = trailer + 18 + Binary.read_uint8(trailer + 16);
+    var memberSize = Binary.read_uint32(trailer, _BE);
+    var memberDataSize = method === 0 ? memberSize : Binary.read_uint32(trailer + 4, _BE);
+    if (method > 3 || dataOffset > size || memberDataSize > size - dataOffset ||
+        (memberSize === 0 && memberDataSize !== 0)) return result();
+
+    bDetected = true;
+    sVersion = version.toString();
+    return result();
+}

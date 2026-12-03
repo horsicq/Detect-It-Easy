@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+
+// AO-DOS and MK-DOS share a directory layout. Identify AO-DOS by its boot text.
+meta("format", "AO-DOS disk image");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 21 * 512 || nSize > 0x1000000 || !Binary.compare("A0001601") ||
+        Binary.findSignature(0, 512, "'AO-DOS'") == -1) {
+        return result();
+    }
+
+    // Locate a live file whose directory record points to data on the disk.
+    for (var nEntry = 0x140; nEntry + 24 <= 20 * 512; nEntry += 24) {
+        var nNameStart = Binary.readByte(nEntry + 2);
+        if (nNameStart == 0) return result();
+        if (Binary.readWord(nEntry) == 0xFFFF) continue;
+        if (nNameStart <= 0x20) return result();
+        for (var nChar = 3; nChar < 16; nChar++) {
+            if (Binary.readByte(nEntry + nChar) < 0x20) return result();
+        }
+
+        var nStartBlock = Binary.readWord(nEntry + 16);
+        var nBlockCount = Binary.readWord(nEntry + 18);
+        var nLength = Binary.readWord(nEntry + 22);
+        if (nLength == 0) continue;
+        bDetected = nStartBlock >= 20 && nLength <= nBlockCount * 512 &&
+            nStartBlock * 512 + nLength <= nSize;
+        return result();
+    }
+
+    return result();
+}

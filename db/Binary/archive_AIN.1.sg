@@ -1,0 +1,28 @@
+// Detect It Easy: detection rule file
+
+// AIN's 24-byte header stores a checksum and an offset to the member directory.
+// Header validation follows xxfclib's archive/ain reader.
+meta("archive", "AIN archive");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize <= 24 || !Binary.compare("21")) return result();
+
+    var nDescriptor = Binary.readByte(1);
+    var nMethod = nDescriptor & 0x0F;
+    var nVariant = nDescriptor >> 4;
+    var nFlags = Binary.readWord(2);
+    var nDirectory = Binary.readDword(14);
+    if (nMethod < 1 || nMethod > 4 || nVariant < 1 || nVariant > 3 ||
+            (nFlags != 0 && nFlags != 0x8000) || Binary.readWord(8) == 0 ||
+            nDirectory < 24 || nDirectory >= nSize) {
+        return result();
+    }
+
+    var nChecksum = 0;
+    for (var nIndex = 0; nIndex < 22; nIndex++) {
+        nChecksum += Binary.readByte(nIndex);
+    }
+    bDetected = nChecksum == (Binary.readWord(22) ^ 0x5555);
+    return result();
+}
