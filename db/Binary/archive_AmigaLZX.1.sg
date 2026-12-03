@@ -9,6 +9,34 @@
 // are ordinary zero-size entries here.
 meta("archive", "LZX (Amiga)");
 
+function lzxFirstHeaderCRC(size, translated) {
+    var source = 0;
+    var header = [];
+    var length = 41;
+    var sawCR = false;
+    while (header.length < length && source < size) {
+        var byte = Binary.readByte(source++);
+        if (translated && byte === 13 && source < size && Binary.readByte(source) === 10) {
+            byte = Binary.readByte(source++);
+            sawCR = true;
+        }
+        header.push(byte);
+        if (header.length === 41) length += header[24] + header[40];
+    }
+    if (header.length !== length || header[40] === 0 || (translated && !sawCR) ||
+        (header[21] !== 0 && header[21] !== 2)) return false;
+
+    var checksum = (header[36] | (header[37] << 8) | (header[38] << 16) | (header[39] << 24)) >>> 0;
+    if (checksum === 0) return false;
+
+    var crc = 0xFFFFFFFF;
+    for (var index = 10; index < length; index++) {
+        crc ^= index >= 36 && index < 40 ? 0 : header[index];
+        for (var bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xEDB88320 : 0);
+    }
+    return ((crc ^ 0xFFFFFFFF) >>> 0) === checksum;
+}
+
 function detect() {
     var nSize = Binary.getSize();
     if (nSize >= 10 + 31 + 1 && Binary.compare("'LZX'")) {
@@ -28,6 +56,12 @@ function detect() {
         }
         if (nCount > 0 && nAt == nSize) {
             sOptions = nCount + " entries";
+            bDetected = true;
+        } else if (lzxFirstHeaderCRC(nSize, false)) {
+            sOptions = "member header CRC verified, incomplete chain";
+            bDetected = true;
+        } else if (lzxFirstHeaderCRC(nSize, true)) {
+            sOptions = "CR/LF-translated member header CRC verified";
             bDetected = true;
         }
     }

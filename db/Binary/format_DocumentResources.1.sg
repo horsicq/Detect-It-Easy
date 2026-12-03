@@ -38,11 +38,23 @@ function detect() {
         return high > 0x1fffff ? -1 : high * 4294967296 + Binary.read_uint32(at + 4, _BE);
     }
 
+    function pcxlibTerminator(at) {
+        // Some Data Assist libraries append this fixed 84-byte terminal record.
+        if (size - at != 84 || Binary.read_uint16(60) != 350 ||
+                !Binary.compare("210D0A092E040109002E5043580000000000000000000000005650", at)) return false;
+        for (var p = at + 27; p < size; ++p) {
+            if (Binary.readByte(p) != 0) return false;
+        }
+        return true;
+    }
+
     function pcxlibRecords() {
         var p = 122;
         var records = 0;
         while (p < size && ++records <= 100000) {
-            if (size - p < 84 || Binary.readByte(p) != 1 || Binary.read_uint16(p + 22) != 0) return false;
+            if (size - p < 84) return false;
+            if (Binary.readByte(p) != 1) return records > 1 && pcxlibTerminator(p);
+            if (Binary.read_uint16(p + 22) != 0) return false;
             var length = Binary.read_uint32(p + 14);
             p += 84;
             if (length > size - p) return false;

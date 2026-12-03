@@ -4,11 +4,18 @@
 meta("archive", "btoa");
 
 function detect() {
-    var sStr = Binary.getString(0, 11);
+    var nSize = Binary.getSize();
+    if (nSize < 27 || !Binary.compare("'xbtoa'")) return result();
 
-    if (sStr == "'xbtoa Begin'") {
-        bDetected = true;
+    var sHead = Binary.getString(0, Math.min(nSize, 4096));
+    if (!/^xbtoa Begin(?:[ \t]+[^\r\n]*)?\r?\n/.test(sHead)) return result();
+
+    var nTailSize = Math.min(nSize, 256);
+    var sTail = Binary.getString(nSize - nTailSize, nTailSize);
+    var aFooter = /(?:^|\n)xbtoa End N[ \t]+([0-9]{1,19})[ \t]+([0-9a-fA-F]{1,16})[ \t]+E[ \t]+[0-9a-fA-F]{1,16}[ \t]+S[ \t]+[0-9a-fA-F]{1,16}[ \t]+R[ \t]+[0-9a-fA-F]{1,16}[ \t\r\n]*$/.exec(sTail);
+    if (aFooter) {
+        var nDecoded = parseInt(aFooter[1], 10);
+        bDetected = nDecoded <= nSize * 4 && nDecoded == parseInt(aFooter[2], 16);
     }
-
     return result();
 }

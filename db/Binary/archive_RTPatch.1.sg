@@ -1,18 +1,55 @@
 // Detect It Easy: detection rule file
 // Author: hors <horsicq@gmail.com>
 
-// Pocket Soft RTPatch package (xxfclib installer/rtpatch): "K*" (or EE 76
-// for the extended 6.02 form) and the generation word 101..650.
+// Pocket Soft RTPatch patch package (xxfclib installer/rtpatch).
 meta("archive", "RTPatch package");
 
-function detect() {
-    if (Binary.compare("'K*'") || Binary.compare("EE76")) {
-        var nGeneration = Binary.readWord(2);
-        if ([101, 110, 200, 210, 211, 300, 320, 400, 410, 500, 520, 602, 650].indexOf(nGeneration) >= 0) {
-            sVersion = Math.floor(nGeneration / 100) + "." + (nGeneration % 100 < 10 ? "0" : "") + (nGeneration % 100);
-            bDetected = true;
+function hasRTPatch100Member(size) {
+    if (size < 72 || !Binary.compare("00000000000000000000", 16) || Binary.readWord(size - 2) !== 0x1000) return false;
+
+    var end = Math.min(256, size - 2);
+    var stream = 60;
+    while (stream <= end - 8) {
+        stream = Binary.findSignature(stream, end - stream, "B59C00FF040010");
+        if (stream < 0 || stream > end - 8) return false;
+
+        var member = stream - 34;
+        var name = Binary.getString(member, 13);
+        var date = Binary.readWord(member + 20);
+        var time = Binary.readWord(member + 22);
+        var month = (date >>> 5) & 15;
+        if ((Binary.readByte(stream + 7) & 0xF0) === 0x80 && /^[A-Z0-9_$~-]{1,8}(\.[A-Z0-9_$~-]{1,3})?$/.test(name) &&
+            (Binary.readWord(member + 14) & 0xFFD8) === 0 && Binary.readDword(member + 16) > 0 &&
+            (date & 31) > 0 && month >= 1 && month <= 12 && (time >>> 11) <= 23 &&
+            ((time >>> 5) & 63) <= 59 && (time & 31) <= 29) {
+            return true;
         }
+        stream++;
+    }
+    return false;
+}
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 26) return result();
+
+    var plain = Binary.compare("'K*'");
+    if (!plain && !Binary.compare("EE76")) return result();
+
+    var generation = Binary.readWord(2);
+    if (generation === 100) {
+        if (!plain || !hasRTPatch100Member(size)) return result();
+    } else if (generation === 521) {
+        // 5.21 uses the K* extended header and the 0x1000 package terminator.
+        if (!plain || size < 36 || (Binary.readWord(4) & 0x8000) === 0 ||
+            Binary.readDword(6) !== 0x00010000 || Binary.readWord(size - 2) !== 0x1000) {
+            return result();
+        }
+    } else if ([101, 110, 200, 210, 211, 300, 320, 400, 410, 500, 520, 602, 650].indexOf(generation) < 0) {
+        return result();
     }
 
+    sVersion = Math.floor(generation / 100) + "." + (generation % 100 < 10 ? "0" : "") + (generation % 100);
+    bDetected = true;
     return result();
 }

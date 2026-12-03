@@ -74,17 +74,23 @@ function detect() {
     var nTailStart = Math.max(0, nSize - 128);
     var nTailLen = nSize - nTailStart;
     var nLast = -1;
+    var bTransportDot = false;
     for (var p = nTailStart + nTailLen - 1; p >= nTailStart; p--) {
         var b = Binary.read_uint8(p);
-        if (b !== 0x20 && b !== 0x09 && b !== 0x0D && b !== 0x0A) {
-            nLast = b;
-            break;
+        if (b === 0x20 || b === 0x09 || b === 0x0D || b === 0x0A) continue;
+        if (!bTransportDot && b === 0x2E && p > nTailStart) {
+            var nPrevious = Binary.read_uint8(p - 1);
+            if (nPrevious === 0x0D || nPrevious === 0x0A) {
+                bTransportDot = true;
+                continue;
+            }
         }
+        nLast = b;
+        break;
     }
-    if (nLast !== 0x3A) return result();
 
     sVersion = "4.0";
-    sOptions = "Header CRC verified";
+    sOptions = nLast === 0x3A ? "Header CRC verified" : "Header CRC verified, closing delimiter not verified";
     bDetected = true;
 
     return result();

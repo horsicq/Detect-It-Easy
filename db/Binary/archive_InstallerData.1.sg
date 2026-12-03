@@ -207,24 +207,40 @@ function detect() {
                 Binary.readByte(offset + 3) < 0x31 || Binary.readByte(offset + 3) > 0x39 ||
                 (!Binary.compare("314159265359", offset + 4) && !Binary.compare("177245385090", offset + 4))) return false;
         } else if (Binary.read_uint16(0x20c) !== 0) return false;
+        var hasScript = packed !== 0;
         offset += packed + length;
         end = offset + count * 48;
         if (end > size) return false;
         var hasMember = false;
+        var truncated = false;
+        var consecutive = true;
+        var previousEnd = end;
         for (; offset < end; offset += 48) {
             var members = Binary.read_uint16(offset + 2);
             next = Binary.read_uint32(offset + 4);
+            unpacked = Binary.read_uint32(offset + 8);
             packed = Binary.read_uint32(offset + 12);
-            if (next < end || next + members * 0x11d + packed > size) return false;
-            if (members > 0) {
+            if (next < end || next > 0x7fffffff || unpacked > 0x7fffffff || packed > 0x7fffffff) return false;
+            if (members === 0 && (packed !== 0 || unpacked !== 0)) return false;
+
+            consecutive = consecutive && next === previousEnd;
+            previousEnd = next + members * 0x11d + packed;
+            truncated = truncated || previousEnd > size;
+
+            if (members > 0 && next + 0x11d <= size) {
                 if (!Binary.compare("12f0", next) || Binary.readByte(next + 0x11c) !== 0 ||
-                    !nameAt(next + 0x14, 0x100) || Binary.read_uint32(next + 12) > packed) return false;
+                    Binary.read_uint32(next + 8) > unpacked || Binary.read_uint32(next + 12) > packed) return false;
+                // WarpIN stores a NUL-terminated raw byte name, which can include control bytes.
+                var nameLength = 0;
+                while (nameLength < 0x100 && Binary.readByte(next + 0x14 + nameLength) !== 0) nameLength++;
+                if (nameLength === 0 || nameLength === 0x100) return false;
                 hasMember = true;
             }
         }
-        if (!hasMember) return false;
+        if (!hasMember || (truncated && (!hasScript || !consecutive))) return false;
         sName = "WarpIN installer package";
         sVersion = version.toString();
+        if (truncated) sOptions = "Truncated package";
         bDetected = true;
     } else if (size >= 32 && Binary.compare("e9c8")) {
         // The two-byte marker alone is not a signature: validate every record.
