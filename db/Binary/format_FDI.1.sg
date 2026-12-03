@@ -1,0 +1,40 @@
+// Detect It Easy: detection rule file
+// FDI floppy image with a track and sector table (xxfclib filesystem/fdi).
+
+meta("format", "FDI floppy image");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 28 || !Binary.compare("'FDI'") || Binary.read_uint8(3) > 1) return result();
+
+    var nCylinders = Binary.read_uint16(4, _LE);
+    var nHeads = Binary.read_uint16(6, _LE);
+    var nDescription = Binary.read_uint16(8, _LE);
+    var nData = Binary.read_uint16(10, _LE);
+    var nTrack = 14 + Binary.read_uint16(12, _LE);
+    var nTableEnd = nDescription || nData;
+    if (nCylinders < 1 || nCylinders > 256 || nHeads < 1 || nHeads > 2 || nData > nSize ||
+        nTableEnd > nData || nTrack + nCylinders * nHeads * 7 > nTableEnd) return result();
+
+    var nDataEnd = 0;
+    for (var i = 0; i < nCylinders * nHeads; i++) {
+        if (nTrack + 7 > nTableEnd || Binary.read_uint16(nTrack + 4, _LE) !== 0) return result();
+        var nOffset = Binary.read_uint32(nTrack, _LE);
+        var nSectors = Binary.read_uint8(nTrack + 6);
+        nTrack += 7;
+        if (nTrack + nSectors * 7 > nTableEnd) return result();
+
+        for (var j = 0; j < nSectors; j++, nTrack += 7) {
+            var nExponent = Binary.read_uint8(nTrack + 3);
+            if (nExponent > 7) return result();
+            var nEnd = nOffset + Binary.read_uint16(nTrack + 5, _LE) + (128 << nExponent);
+            nDataEnd = Math.max(nDataEnd, nEnd);
+        }
+    }
+
+    if (nDataEnd === 0 || nDataEnd > 0x04000000) return result();
+    if (nData === nSize) sOptions = "Header only";
+    else if (nDataEnd > nSize - nData) sOptions = "Truncated sector data";
+    bDetected = true;
+    return result();
+}

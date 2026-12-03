@@ -1,0 +1,57 @@
+// Detect It Easy: detection rule file
+
+// Oracle and classic Squeeze share the same magic. Oracle puts a decoded
+// length and checksum before the filename, which starts at offset 8.
+meta("archive", "Oracle Squeeze");
+
+function squeezeNameEnd(nStart, nSize) {
+    var nLimit = Math.min(nSize, nStart + 256);
+    for (var nAt = nStart; nAt < nLimit; nAt++) {
+        var nByte = Binary.read_uint8(nAt);
+        if (nByte == 0) return nAt > nStart ? nAt + 1 : -1;
+        if (nByte < 0x20 || nByte == 0x7F) return -1;
+    }
+    return -1;
+}
+
+function squeezeTree(nAt, nSize) {
+    if (nAt < 0 || nAt + 7 > nSize) return false;
+    var nCount = Binary.read_uint16(nAt, _LE);
+    if (nCount == 0 || nCount > 256 || nAt + 2 + nCount * 4 >= nSize) return false;
+
+    var aPending = [0];
+    var aParents = [];
+    var aLeaves = [];
+    var nVisited = 0;
+    while (aPending.length) {
+        var nNode = aPending.pop();
+        if (aParents[nNode]) return false;
+        aParents[nNode] = true;
+        nVisited++;
+        for (var nEdge = 0; nEdge < 2; nEdge++) {
+            var nChild = Binary.read_uint16(nAt + 2 + nNode * 4 + nEdge * 2, _LE);
+            if (nChild < nCount) {
+                aPending.push(nChild);
+            } else if (nChild >= 0xFEFF) {
+                var nSymbol = 0xFFFF - nChild;
+                if (aLeaves[nSymbol]) return false;
+                aLeaves[nSymbol] = true;
+            } else {
+                return false;
+            }
+        }
+    }
+    return nVisited == nCount && aLeaves[256] === true;
+}
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 16 || !Binary.compare("76FF")) return result();
+
+    var nDecoded = Binary.read_uint32(2, _LE);
+    if (nDecoded == 0 || nDecoded > 0x20000000) return result();
+
+    bDetected = !squeezeTree(squeezeNameEnd(4, nSize), nSize) &&
+            squeezeTree(squeezeNameEnd(8, nSize), nSize);
+    return result();
+}

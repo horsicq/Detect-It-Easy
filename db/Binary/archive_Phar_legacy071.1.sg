@@ -1,0 +1,51 @@
+// Detect It Easy: detection rule file
+
+// PHP_Archive 0.7.1 used a manifest of 16-byte member descriptors and put
+// the CRC and uncompressed size before each member body.
+meta("archive", "Phar");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 80 || !Binary.compare("'<?php #PHP_ARCHIVE_HEADER-0.7.1'0A")) return result();
+
+    var nHalt = Binary.findString(0, Math.min(nSize, 8 * 1024 * 1024), "__HALT_COMPILER();");
+    if (nHalt < 0 || nHalt + 26 > nSize) return result();
+
+    var nManifest = nHalt + 18;
+    var nManifestSize = Binary.read_uint32(nManifest, _LE);
+    var nCount = Binary.read_uint32(nManifest + 4, _LE);
+    if (nManifestSize < 25 || nManifestSize > 64 * 1024 * 1024 || nManifestSize > nSize - nManifest - 4 ||
+            nCount < 1 || nCount > Math.min(1000000, Math.floor((nManifestSize - 4) / 21))) {
+        return result();
+    }
+
+    var nEnd = nManifest + 4 + nManifestSize;
+    var nCursor = nManifest + 8;
+    var nData = nEnd;
+    for (var nIndex = 0; nIndex < nCount; nIndex++) {
+        if (nCursor + 21 > nEnd) return result();
+        var nName = Binary.read_uint32(nCursor, _LE);
+        nCursor += 4;
+        if (nName < 1 || nName > 4096 || nName + 16 > nEnd - nCursor) return result();
+        var sName = Binary.getString(nCursor, nName);
+        if (sName.length != nName || /[\x00-\x1f\x7f]/.test(sName)) return result();
+        nCursor += nName;
+
+        var nUnpacked = Binary.read_uint32(nCursor, _LE);
+        var nRelative = Binary.read_uint32(nCursor + 8, _LE);
+        var nStored = Binary.read_uint32(nCursor + 12, _LE);
+        if (nRelative != nData - nEnd || nStored != nUnpacked + 8 || nStored > nSize - nData ||
+                Binary.read_uint32(nData + 4, _LE) != nUnpacked) {
+            return result();
+        }
+        nCursor += 16;
+        nData += nStored;
+    }
+
+    if (nCursor == nEnd && nData == nSize) {
+        sVersion = "0.7.1";
+        sOptions = "PHP_Archive";
+        bDetected = true;
+    }
+    return result();
+}

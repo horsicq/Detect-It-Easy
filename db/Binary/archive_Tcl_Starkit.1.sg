@@ -1,0 +1,54 @@
+// Detect It Easy: detection rule file
+
+// A Tcl Starkit is a Metakit database with the mk4vfs root schema.
+// xxfclib's shell carrier locates a database within its first 4096 bytes.
+meta("archive", "Tcl Starkit");
+
+function readStarkitDword(nOffset) {
+    return Binary.readByte(nOffset) * 0x1000000 + Binary.readByte(nOffset + 1) * 0x10000 +
+            Binary.readByte(nOffset + 2) * 0x100 + Binary.readByte(nOffset + 3);
+}
+
+function isStarkit(nBase, nSize, bShell) {
+    var nLength = readStarkitDword(nBase + 4);
+    if (nLength < 24 || nLength > nSize - nBase || (bShell && nLength != nSize - nBase)) return false;
+
+    var nCommit = nLength - 16;
+    var nFooter = nBase + nCommit;
+    var nRootTag = readStarkitDword(nFooter + 8);
+    var nRootSize = nRootTag - 0x80000000;
+    var nRoot = readStarkitDword(nFooter + 12);
+    var sSchema = "dirs[name:S,parent:I,files[name:S,size:I,date:I,contents:B]]";
+    if (readStarkitDword(nFooter) != 0x80000000 || readStarkitDword(nFooter + 4) != nCommit ||
+            nRootSize < sSchema.length + 5 || nRootSize > 4096 || nRoot < 8 ||
+            nRootSize > nCommit - nRoot) {
+        return false;
+    }
+
+    return Binary.readByte(nBase + nRoot) == 0x80 &&
+            Binary.readByte(nBase + nRoot + 1) == 0x80 + sSchema.length &&
+            Binary.compare("'" + sSchema + "'81", nBase + nRoot + 2);
+}
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 24) return result();
+
+    if (Binary.compare("'JL'1A00")) {
+        bDetected = isStarkit(0, nSize, false);
+    } else if (Binary.compare("'#!/bin/sh'")) {
+        var nEnd = Math.min(nSize, 4096);
+        var nBase = 9;
+        while (nBase + 8 <= nEnd) {
+            nBase = Binary.findSignature(nBase, nEnd - nBase, "'JL'1A00");
+            if (nBase < 0 || nBase + 8 > nEnd) break;
+            if (isStarkit(nBase, nSize, true)) {
+                sOptions = "shell launcher";
+                bDetected = true;
+                break;
+            }
+            nBase++;
+        }
+    }
+    return result();
+}

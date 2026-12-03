@@ -1,0 +1,22 @@
+// Detect It Easy: detection rule file
+
+meta("format", "AmigaDOS disk image");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 450560 || size > 1869824 || size % 512 !== 0 || !Binary.compare("'DOS'") || Binary.readByte(3) > 7) {
+        return result();
+    }
+
+    // The AmigaDOS boot blocks use a one's-complement sum over 256 big-endian longs.
+    var sum = 0;
+    for (var offset = 0; offset < 1024; offset += 4) {
+        sum += Binary.read_uint32(offset, _BE);
+        sum = (sum >>> 0) + (sum > 0xFFFFFFFF ? 1 : 0);
+    }
+    if (sum === 0xFFFFFFFF) {
+        sOptions = "boot checksum verified";
+        bDetected = true;
+    }
+    return result();
+}

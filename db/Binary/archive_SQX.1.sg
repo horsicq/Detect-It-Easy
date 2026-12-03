@@ -1,0 +1,45 @@
+// Detect It Easy: detection rule file
+// SQX archive and member header framing (xxfclib archive/sqx).
+
+meta("archive", "SQX");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 61 || !Binary.compare("52....1900'-sqx-'", 2) || !Binary.compare("44", 27)) return result();
+
+    function checkHeaderCrc(nOffset, nLength) {
+        // Headers store the low 16 bits of the uncomplemented CRC-32.
+        var nCrc = 0xffffffff;
+        for (var nByte = nOffset + 2; nByte < nOffset + nLength; nByte++) {
+            nCrc ^= Binary.read_uint8(nByte);
+            for (var nBit = 0; nBit < 8; nBit++) {
+                nCrc = (nCrc & 1) !== 0 ? (nCrc >>> 1) ^ 0xedb88320 : nCrc >>> 1;
+            }
+        }
+        return (nCrc & 0xFFFF) === Binary.read_uint16(nOffset, _LE);
+    }
+
+    var nFlags = Binary.read_uint16(28, _LE);
+    var nLength = Binary.read_uint16(30, _LE);
+    var nName = (nFlags & 0x80) !== 0 ? 68 : 60;
+    var nPayload = 25 + nLength;
+    if ((nFlags & 8) !== 0 || nPayload <= nName || nPayload > nSize) return result();
+
+    var nNameLength = Binary.read_uint16(nName - 2, _LE);
+    if (nNameLength < 1 || nNameLength > 4096 || nName + nNameLength > nPayload ||
+        !checkHeaderCrc(0, 25) || !checkHeaderCrc(25, nLength)) return result();
+
+    var nPacked = Binary.read_uint32(50, _LE);
+    if ((nFlags & 0x80) !== 0) nPacked += Binary.read_uint32(58, _LE) * 0x100000000;
+
+    while ((nFlags & 0x8000) !== 0) {
+        if (nPayload + 7 > nSize) return result();
+        nFlags = Binary.read_uint16(nPayload + 3, _LE);
+        nLength = Binary.read_uint16(nPayload + 5, _LE);
+        if (nLength < 7 || nPayload + nLength > nSize || !checkHeaderCrc(nPayload, nLength)) return result();
+        nPayload += nLength;
+    }
+
+    bDetected = nPacked <= nSize - nPayload;
+    return result();
+}

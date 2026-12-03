@@ -1,0 +1,45 @@
+// Detect It Easy: detection rule file
+// Resource stream headers and byte-run lengths from xxfclib game/silmarilsft.
+
+meta("archive", "Silmarils resource compression");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size <= 14 || size > 0x4000000) return result();
+
+    var bigEndian;
+    if (Binary.compare("0001", 4)) bigEndian = true;
+    else if (Binary.compare("0100", 4)) bigEndian = false;
+    else return result();
+
+    var header = Binary.read_uint32(0, bigEndian ? _BE : _LE);
+    var method = header >>> 24;
+    var length = (header & 0xFFFFFF) - 6;
+    if (length <= 0 || length % 8 !== 0) return result();
+
+    if (method === 0xA1) {
+        if (Binary.compare("0B090A0B07050607", 6) && length <= 19 * (size - 14 + 16) && size - 14 <= 2 * length + 64) {
+            sOptions = "bitstream";
+            bDetected = true;
+        }
+    } else if (method === 0x81 && size <= 0x80000 && size - 6 <= 2 * length + 128) {
+        var at = 6;
+        var written = 0;
+        while (at < size && written < length) {
+            var token = Binary.readByte(at++);
+            var bytes = token & 0x7F;
+            if (token >= 128 && at === size && token === 0x81 && written + 1 === length) {
+                written++;
+                break;
+            }
+            at += token >= 128 ? 1 : bytes;
+            if (at > size) return result();
+            written += bytes;
+        }
+        if ((at === size && written >= length) || (at === size - 6 && written === length)) {
+            sOptions = "byte-run";
+            bDetected = true;
+        }
+    }
+    return result();
+}

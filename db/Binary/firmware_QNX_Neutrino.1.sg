@@ -1,0 +1,38 @@
+// Detect It Easy: detection rule file
+// QNX Neutrino IPL prefix, startup header and NRV2B block framing (xxfclib firmware/qnxbase).
+
+meta("firmware", "QNX Neutrino boot image");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 70 || !Binary.compare("EB4C4444444400000000000100000000")) return result();
+
+    function checkBlocks(nOffset, nDeclaredEnd) {
+        var nLimit = Math.min(nSize, nDeclaredEnd);
+        var nBlocks = 0;
+        while (nOffset + 2 <= nLimit && nBlocks < 0x100000) {
+            var nPacked = Binary.read_uint16(nOffset, _BE);
+            nOffset += 2;
+            if (nPacked === 0) return nBlocks > 0;
+            if (nOffset + nPacked > nLimit) return nBlocks > 0 && nSize < nDeclaredEnd && nOffset + nPacked <= nDeclaredEnd;
+            nOffset += nPacked;
+            nBlocks++;
+        }
+        return nBlocks > 0 && nSize < nDeclaredEnd && nOffset + 2 > nSize;
+    }
+
+    var nLastHeader = Math.min(nSize - 0x34, 0x10000);
+    for (var nHeader = 16; nHeader <= nLastHeader; nHeader += 4) {
+        if (!Binary.compare("EB7EFF00", nHeader) || Binary.read_uint32(nHeader + 0x30, _LE) !== nHeader) continue;
+        var nStartup = Binary.read_uint32(nHeader + 0x20, _LE);
+        var nStored = Binary.read_uint32(nHeader + 0x24, _LE);
+        var nImageSize = Binary.read_uint32(nHeader + 0x2C, _LE);
+        if (nStartup < 0x34 || nStored < nStartup + 2 || nStored - nStartup > 0x08000000 ||
+            nImageSize < 0x5C || nImageSize > 0x08000000 || !checkBlocks(nHeader + nStartup, nHeader + nStored)) continue;
+
+        if (nHeader + nStored > nSize) sOptions = "Truncated image";
+        bDetected = true;
+        break;
+    }
+    return result();
+}

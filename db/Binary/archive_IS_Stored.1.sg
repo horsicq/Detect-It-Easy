@@ -1,0 +1,443 @@
+// Detect It Easy: detection rule file
+
+// Fixed Atari wrapper and positional PE32 variants from xxfclib is_stored.
+meta("archive", "IS Stored");
+
+function storedByte(offset) {
+    var value = Binary.readByte(offset) ^ 0xD5;
+    return ((value >>> 2 | value << 6) - offset % 71) & 0xFF;
+}
+
+function storedWord(offset) {
+    return storedByte(offset) + 256 * storedByte(offset + 1);
+}
+
+function storedDword(offset) {
+    return storedWord(offset) + 65536 * storedWord(offset + 2);
+}
+
+function hasStoredPE(size) {
+    var pe = storedDword(60);
+    if (pe < 64 || pe > 0x100000 || pe % 4 !== 0 || pe > size - 128 ||
+        storedDword(pe) !== 0x4550 || storedWord(pe + 4) !== 0x014C || storedWord(pe + 24) !== 0x010B) {
+        return false;
+    }
+
+    var sections = storedWord(pe + 6);
+    var optional = storedWord(pe + 20);
+    var headers = storedDword(pe + 84);
+    var table = pe + 24 + optional;
+    if (sections === 0 || sections > 96 || optional < 96 || optional > 4096 ||
+        table + sections * 40 > headers || headers > size) {
+        return false;
+    }
+
+    for (var index = 0; index < sections; index++) {
+        var entry = table + index * 40;
+        var length = storedDword(entry + 16);
+        var offset = storedDword(entry + 20);
+        if (length && (offset < headers || offset > size || length > size - offset)) return false;
+    }
+    return true;
+}
+
+
+function storedHasPadding(offset, length) {
+    for (var index = offset; index < offset + length; index++) {
+        if (storedByte(index) !== 0) return false;
+    }
+    return true;
+}
+
+function storedSparseWordGrid(size) {
+    if (!storedHasPadding(0, 4) || !storedHasPadding(64, 16) ||
+        !storedHasPadding(256, 16) || !storedHasPadding(size - 256, 16)) return false;
+
+    var occupied = 0;
+    for (var offset = 0; offset < size; offset += 2) {
+        var first = storedByte(offset);
+        var second = storedByte(offset + 1);
+        if (first === 0 && second !== 0) return false;
+        if (first !== 0 && ++occupied > 512) return false;
+    }
+    return occupied >= 7;
+}
+
+function storedTileWords(offset, requireRepeats) {
+    var previous = -1;
+    var repeats = 0;
+    var largeLowBytes = 0;
+    for (var index = offset; index < offset + 128; index += 2) {
+        var low = storedByte(index);
+        var high = storedByte(index + 1);
+        if (high >= 128) return false;
+        if (low >= 128) largeLowBytes++;
+        var tile = low + 256 * high;
+        if (tile === previous) repeats++;
+        previous = tile;
+    }
+    return largeLowBytes >= 7 && (!requireRepeats || repeats >= 12);
+}
+
+function storedMapByteGrid(size) {
+    // The map layers are 128 cells wide. The two byte grids use distinct domains.
+    if (storedHasPadding(0, 12) && storedHasPadding(128, 16)) {
+        var occupied = 0;
+        for (var offset = 0; offset < size; offset++) {
+            var value = storedByte(offset);
+            if (value > 16) break;
+            if (value !== 0) occupied++;
+        }
+        if (offset === size && occupied >= 64) return true;
+    }
+
+    for (var index = 0; index < 128; index++) {
+        var start = storedByte(index);
+        var end = storedByte(size - 128 + index);
+        if (start !== 0 && start !== 1 && start !== 64 && start !== 129) return false;
+        if (end !== 63 && end !== 124 && end !== 126 && end !== 127 && end !== 254) return false;
+        if (storedByte(28 * 128 + index) === 0) return false;
+    }
+    return true;
+}
+
+function storedMapPoints(size) {
+    var coordinates = size === 6000;
+    var dataEnd = coordinates ? 288 : 144;
+    var paddingEnd = coordinates ? size - 2 : size;
+    if (!storedHasPadding(dataEnd, 16) || !storedHasPadding(size - 80, 16)) return false;
+
+    var occupied = 0;
+    for (var offset = 0; offset < dataEnd; offset++) {
+        var value = storedByte(offset);
+        if (coordinates ? (offset % 2 !== 0 && value !== 0) : (value !== 0 && value !== 1 && value !== 9)) return false;
+        if (value !== 0) occupied++;
+    }
+    if (occupied < 3 || !storedHasPadding(dataEnd, paddingEnd - dataEnd)) return false;
+    return !coordinates || storedByte(size - 1) === 0;
+}
+
+function storedTextSpan(offset, length) {
+    var result = "";
+    for (var index = offset; index < offset + length; index++) {
+        var value = storedByte(index);
+        if ((value < 32 && value !== 9 && value !== 10 && value !== 13) || value > 126) return "";
+        result += String.fromCharCode(value);
+    }
+    return result;
+}
+
+function storedPlacementScript(size) {
+    if (size < 64 || size > 8192 || !Binary.compare("..0050")) return false;
+    var lines = storedTextSpan(0, size).split(/\r?\n/);
+    var placements = 0;
+    for (var index = 0; index < lines.length; index++) {
+        if (lines[index] === "") continue;
+        if (!/^[bdfvxy]t_[a-z][a-z0-9]*=[0-9a-f]{1,5}$/i.test(lines[index])) return false;
+        placements++;
+    }
+    return placements >= 4;
+}
+
+function storedIniText(size) {
+    var first = storedByte(0);
+    if (size < 96 || (first !== 91 && first !== 59)) return false;
+    var length = Math.min(size, 512);
+    var lines = storedTextSpan(0, length).split(/\r?\n/);
+    if (size > length) lines.pop();
+    var sections = 0;
+    var assignments = 0;
+    for (var index = 0; index < lines.length; index++) {
+        var line = lines[index].trim();
+        if (line === "" || line.charAt(0) === ";") continue;
+        if (/^\[[^\[\]=]{1,64}\](?:\s*;.*)?$/.test(line)) sections++;
+        else if (sections && /^[^\[\]=]{1,80}=/.test(line)) assignments++;
+        else return false;
+    }
+    return sections > 0 && assignments >= 3 && (size === length || storedTextSpan(size - 96, 96) !== "");
+}
+
+function storedHelpContents(size) {
+    if (size < 64 || size > 2048 || !storedASCII(0, ":Base ")) return false;
+    var lines = storedTextSpan(0, size).split(/\r?\n/);
+    if (!/^:Base [a-z0-9_]+\.HLP$/i.test(lines[0])) return false;
+    var topics = 0;
+    for (var index = 1; index < lines.length; index++) {
+        if (/^[1-9] [^=]+=[A-Za-z0-9_]+$/.test(lines[index])) topics++;
+    }
+    return topics >= 3;
+}
+
+function storedDecimalRows(lines) {
+    if (lines.length < 2) return false;
+    for (var index = 0; index < lines.length; index++) {
+        if (!/^(?:-?\d+\.\d{6} ){8}$/.test(lines[index])) return false;
+    }
+    return true;
+}
+
+function storedFloatTable(size) {
+    if (size < 0x10000 || size > 0x80000) return false;
+    var first = storedByte(0);
+    if (first !== 45 && (first < 48 || first > 57)) return false;
+    var firstRows = storedTextSpan(0, 512).split(/\r?\n/);
+    var lastRows = storedTextSpan(size - 512, 512).split(/\r?\n/);
+    firstRows.pop();
+    lastRows.shift();
+    return storedDecimalRows(firstRows) && storedDecimalRows(lastRows);
+}
+
+function storedGameTextTable(size) {
+    if (size < 1024 || size > 8192 || !storedASCII(0, "Budget Allotment")) return false;
+    var first = storedTextSpan(0, 512);
+    var last = storedTextSpan(size - 128, 128);
+    return /^Budget Allotment[^\r\n]*%dcr Kills:%d\r?\n/.test(first) &&
+        first.split(/\r?\n/).length >= 5 && last.split(/\r?\n/).length >= 5;
+}
+
+
+function storedBmp(size) {
+    if (size < 54 || !storedASCII(0, "BM") || storedDword(2) !== size || storedDword(14) !== 40 ||
+        storedWord(26) !== 1 || storedWord(28) !== 24 || storedDword(30) !== 0) return false;
+
+    var width = storedDword(18);
+    var height = storedDword(22);
+    var pixels = storedDword(10);
+    return width > 0 && width <= 32768 && height > 0 && height <= 32768 && pixels >= 54 &&
+        pixels + Math.ceil(width * 3 / 4) * 4 * height === size;
+}
+
+function storedBink(size) {
+    if (size < 48 || !storedASCII(0, "BIK") || "bfghi".indexOf(String.fromCharCode(storedByte(3))) < 0 ||
+        storedDword(4) + 8 !== size) return false;
+
+    var frames = storedDword(8);
+    var tracks = storedDword(40);
+    var width = storedDword(20);
+    var height = storedDword(24);
+    var largest = storedDword(12);
+    if (!frames || frames > 4096 || frames !== storedDword(16) || tracks > 16 ||
+        !width || width > 8192 || !height || height > 8192 || !storedDword(28) || !storedDword(32) || !largest) return false;
+
+    var table = 44 + 12 * tracks;
+    var tableEnd = table + 4 * frames;
+    if (tableEnd > size - 4) return false;
+    var first = storedDword(table);
+    first -= first % 2;
+    if (first === tableEnd + 4) {
+        if (storedDword(tableEnd) !== size) return false;
+    } else if (first !== tableEnd) {
+        return false;
+    }
+    var previous = first;
+    for (var index = table + 4; index < tableEnd; index += 4) {
+        var next = storedDword(index);
+        next -= next % 2;
+        if (next <= previous || next >= size || next - previous > largest) return false;
+        previous = next;
+    }
+    return size > previous && size - previous <= largest;
+}
+
+function storedSmacker(size) {
+    if (size < 109 || (!storedASCII(0, "SMK2") && !storedASCII(0, "SMK4"))) return false;
+    var width = storedDword(4);
+    var height = storedDword(8);
+    var frames = storedDword(12);
+    var flags = storedDword(20);
+    var treeBytes = storedDword(52);
+    if (!width || width > 8192 || !height || height > 8192 || !frames || frames > 4092 ||
+        !storedDword(16) || flags > 7 || !treeBytes) return false;
+    frames += flags & 1;
+    var end = 104 + 5 * frames + treeBytes;
+    if (end >= size) return false;
+    for (var index = 0; index < frames; index++) {
+        var bytes = storedDword(104 + 4 * index);
+        bytes -= bytes % 4;
+        if (!bytes || bytes > size - end) return false;
+        end += bytes;
+    }
+    return end === size;
+}
+
+function storedInstallShield3(size) {
+    if (size < 59 || storedDword(0) !== 0x8c655d13 || storedDword(4) !== 0x2013a || storedDword(18) !== size) return false;
+
+    var files = storedWord(12);
+    var directory = storedDword(41);
+    var directoryBytes = storedDword(45);
+    var count = storedWord(49);
+    var fileTable = storedDword(51);
+    var fileBytes = storedDword(55);
+    if (!files || !count || directory < 59 || directoryBytes < 6 * count || directory + directoryBytes > fileTable ||
+        fileBytes < 30 * files || fileTable + fileBytes > size) return false;
+
+    var firstRecordBytes = storedWord(directory + 2);
+    return storedWord(directory) <= files && firstRecordBytes >= 6 && firstRecordBytes <= directoryBytes &&
+        storedWord(directory + 4) <= firstRecordBytes - 6;
+}
+
+function storedInstallShieldPayload(size) {
+    if (size < 106 || storedDword(0) !== 0xd879ab2a || storedDword(4) !== 0x100 ||
+        !storedASCII(8, "Copyright (c)")) return false;
+    var count = storedDword(78);
+    var data = storedDword(82);
+    var packedBytes = storedDword(86);
+    var nameBytes = storedWord(102);
+    if (!count || count > 65535 || data < 82 + 24 * count || data > size || !packedBytes || packedBytes > size - data ||
+        !nameBytes || 106 + nameBytes > data) return false;
+    return 106 + nameBytes + storedWord(104 + nameBytes) <= data;
+}
+
+function storedWinHelp(size) {
+    if (size < 64 || storedDword(0) !== 0x35f3f) return false;
+    var directory = storedDword(4);
+    var declaredSize = storedDword(12);
+    if (directory < 16 || directory > declaredSize - 11 || declaredSize > size) return false;
+    var block = storedDword(directory);
+    var used = storedDword(directory + 4);
+    return used >= 2 && used + 9 <= block && block <= declaredSize - directory && storedWord(directory + 9) === 0x293b;
+}
+
+function storedHtml(size) {
+    if (size < 64 || size > 8192 || !storedASCII(0, "<html>")) return false;
+    var text = storedTextSpan(0, size).toLowerCase();
+    return text.indexOf("<head>") > 0 && text.indexOf("<body") > 0 && /<\/html>\s*$/.test(text);
+}
+
+function storedOtherPayload(size) {
+    if (storedBmp(size)) return "wrapped 24-bit BMP";
+    if (storedBink(size)) return "wrapped Bink video";
+    if (storedSmacker(size)) return "wrapped Smacker video";
+    if (storedInstallShield3(size)) return "wrapped InstallShield 3 archive";
+    if (storedInstallShieldPayload(size)) return "wrapped InstallShield 3 setup payload";
+    if (storedWinHelp(size)) return "wrapped Windows Help";
+    if (storedHtml(size)) return "wrapped HTML";
+    return "";
+}
+function storedRawPayload(size) {
+    if (size === 32768 && storedSparseWordGrid(size)) return "wrapped sparse 16-bit map grid";
+    if (size === 32768 && storedTileWords(0, true) && storedTileWords(size / 2, false) &&
+        storedTileWords(size - 256, false)) return "wrapped 15-bit tile grid";
+    if (size === 16384 && storedMapByteGrid(size)) return "wrapped 128x128 byte grid";
+    if ((size === 3000 || size === 6000) && storedMapPoints(size)) return "wrapped map point table";
+    if (storedPlacementScript(size)) return "wrapped 7th Legion placement script";
+    if (storedIniText(size)) return "wrapped INI text";
+    if (storedHelpContents(size)) return "wrapped Windows Help contents";
+    if (storedFloatTable(size)) return "wrapped decimal table";
+    if (storedGameTextTable(size)) return "wrapped 7th Legion text table";
+    return storedOtherPayload(size);
+}
+// These checks read only the fields needed to identify the wrapped format.
+function storedBigWord(offset) {
+    return storedByte(offset) * 256 + storedByte(offset + 1);
+}
+
+function storedASCII(offset, signature) {
+    for (var index = 0; index < signature.length; index++) {
+        if (storedByte(offset + index) !== signature.charCodeAt(index)) return false;
+    }
+    return true;
+}
+
+function hasStoredJavaClass(size) {
+    var major = storedBigWord(6);
+    var count = storedBigWord(8);
+    if (major < 45 || major > 80 || count < 2 || count * 3 > size - 7) return false;
+
+    var widths = [0, 0, 0, 4, 4, 8, 8, 2, 2, 4, 4, 4, 4, 0, 0, 3, 2, 4, 4, 2, 2];
+    var tags = [];
+    var at = 10;
+    for (var entry = 1; entry < count; entry++) {
+        if (at + 3 > size) return false;
+        var tag = storedByte(at++);
+        tags[entry] = tag;
+        if (tag === 1) {
+            at += 2 + storedBigWord(at);
+        } else {
+            if (!widths[tag]) return false;
+            at += widths[tag];
+            if ((tag === 5 || tag === 6) && ++entry >= count) return false;
+        }
+    }
+    return at + 14 <= size && tags[storedBigWord(at + 2)] === 7;
+}
+
+function hasStoredNE(size) {
+    var ne = storedDword(60);
+    if (ne < 64 || ne > size - 64 || !storedASCII(ne, "NE")) return false;
+    var segments = storedWord(ne + 0x1C);
+    var segmentTable = storedWord(ne + 0x22);
+    var resourceTable = storedWord(ne + 0x24);
+    return segments > 0 && segments <= 512 && segmentTable >= 64 &&
+        segmentTable + 8 * segments <= resourceTable && ne + resourceTable < size;
+}
+
+function hasStoredPDB2(size) {
+    if (!storedASCII(0, "Microsoft C/C++ program database 2.00\r\n\x1AJG\0\0")) return false;
+    var block = storedDword(44);
+    var pages = storedWord(50);
+    var directory = storedDword(52);
+    return (block === 512 || block === 1024 || block === 2048 || block === 4096) &&
+        pages > 2 && size === block * pages && directory > 0 && directory < size - block &&
+        storedWord(60) > 0 && storedWord(60) < pages;
+}
+
+function hasStoredCabinet(size) {
+    var length = storedDword(8);
+    var filesOffset = storedDword(16);
+    var folders = storedWord(26);
+    var files = storedWord(28);
+    return storedDword(4) === 0 && storedDword(12) === 0 && storedDword(20) === 0 &&
+        storedWord(24) === 0x0103 && folders > 0 && files > 0 && length <= size &&
+        filesOffset >= 36 + folders * 8 && filesOffset + files * 17 <= length;
+}
+
+function hasStoredZIP(size) {
+    if (storedWord(26) === 0 || 30 + storedWord(26) + storedWord(28) >= size) return false;
+    for (var end = size - 22, minimum = Math.max(30, size - 65557); end >= minimum; end--) {
+        if (storedByte(end) !== 0x50 || storedDword(end) !== 0x06054B50 || end + 22 + storedWord(end + 20) !== size) continue;
+        var directory = storedDword(end + 16);
+        var length = storedDword(end + 12);
+        var count = storedWord(end + 10);
+        return storedDword(end + 4) === 0 && count > 0 && storedWord(end + 8) === count &&
+            directory >= 30 && directory < end && length >= count * 46 && length === end - directory &&
+            storedDword(directory) === 0x02014B50;
+    }
+    return false;
+}
+
+function storedStructuredPayload(size) {
+    if (size >= 24 && Binary.compare("FE2A27D2") && hasStoredJavaClass(size)) return "wrapped Java class";
+    if (size >= 64 && Binary.compare("E07C40001834") && hasStoredPDB2(size)) return "wrapped PDB 2.00";
+    if (size >= 61 && Binary.compare("E084C0F0") && hasStoredCabinet(size)) return "wrapped Microsoft Cabinet";
+    if (size >= 99 && Binary.compare("94E4C1C9") && hasStoredZIP(size)) return "wrapped ZIP";
+    if (size >= 128 && Binary.compare("E0B8") && hasStoredNE(size)) return "wrapped Windows NE";
+    if (size >= 24 && Binary.compare("C8FCF439") && (storedASCII(0, "GIF87a") || storedASCII(0, "GIF89a")) &&
+        storedWord(6) > 0 && storedWord(8) > 0 && storedByte(size - 1) === 0x3B) {
+        var data = 13;
+        var flags = storedByte(10);
+        if (flags & 0x80) data += 3 * (2 << (flags & 7));
+        if (data < size - 1 && (storedByte(data) === 0x21 || storedByte(data) === 0x2C)) return "wrapped GIF";
+    }
+    if (size >= 28 && Binary.compare("2AB2D15A") && storedASCII(6, "JFIF\0") &&
+        storedBigWord(4) >= 16 && storedBigWord(4) <= size - 8 && storedBigWord(size - 2) === 0xFFD9) {
+        return "wrapped JPEG";
+    }
+    return "";
+}
+
+function detect() {
+    var size = Binary.getSize();
+    if (size >= 16 && Binary.compare("E750A9AE....E750A9AE....DDC1C0")) {
+        sOptions = "Atari wrapper";
+        bDetected = true;
+    } else if (size >= 512 && size <= 0x20000000 && Binary.compare("E0B89FD9C9C1CDC9E5F1FDF9") && hasStoredPE(size)) {
+        sOptions = "wrapped PE32";
+        bDetected = true;
+    } else if (size >= 16) {
+        sOptions = storedRawPayload(size) || storedStructuredPayload(size);
+        bDetected = sOptions !== "";
+    }
+    return result();
+}

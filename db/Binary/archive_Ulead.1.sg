@@ -1,0 +1,26 @@
+// Detect It Easy: detection rule file
+// Ulead single-file compression and block-size table (xxfclib archive/ulead).
+
+meta("archive", "Ulead compressed data");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 44 || !Binary.compare("'U_LEAD CORP.'000000000100010000000000")) return result();
+
+    function checkTable(nTable) {
+        var nCount = Binary.read_uint16(nTable - 4, _LE);
+        var nLast = Binary.read_uint16(nTable - 2, _LE);
+        var nDataEnd = nTable + nCount * 2;
+        if (nCount === 0 || nLast > 0x4000 || (nCount === 1 && nLast === 0) || nDataEnd >= nSize) return false;
+
+        for (var nIndex = 0; nIndex < nCount; nIndex++) {
+            var nPacked = Binary.read_uint16(nTable + nIndex * 2, _LE);
+            if (nPacked === 0 || nDataEnd + nPacked > nSize) return false;
+            nDataEnd += nPacked;
+        }
+        return nDataEnd === nSize;
+    }
+
+    bDetected = checkTable(0x1C) || checkTable(0x2C);
+    return result();
+}

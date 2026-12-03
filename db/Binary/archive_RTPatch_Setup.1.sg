@@ -1,0 +1,26 @@
+// Detect It Easy: detection rule file
+// A setup volume begins with a named record and a bounded RTPatch stream.
+
+meta("archive", "RTPatch Setup volume");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 26) return result();
+
+    var nameLength = Binary.readWord(14);
+    var stream = 16 + nameLength;
+    if (nameLength < 2 || nameLength > 13 || stream > size - 8 || Binary.readByte(stream - 1) !== 0 ||
+        !(Binary.compare("B59C00FF", stream) || Binary.compare("B59C01FF", stream))) return result();
+
+    var packed = Binary.readDword(0);
+    var unpacked = Binary.readDword(4);
+    if (packed < 8 || packed > size - stream || unpacked > 0x7FFFFFFF || unpacked > packed * 256 + 4096 ||
+        (Binary.readWord(8) & 0xFFD8) !== 0) return result();
+
+    var name = Binary.getString(16, nameLength - 1);
+    var periods = Binary.readByte(stream + 5);
+    bDetected = name.length === nameLength - 1 && /^[\x20-\x7e]+$/.test(name) &&
+        (16 * Binary.readByte(stream + 4) + (periods >>> 4)) !== 0 &&
+        (256 * (periods & 15) + Binary.readByte(stream + 6)) !== 0;
+    return result();
+}

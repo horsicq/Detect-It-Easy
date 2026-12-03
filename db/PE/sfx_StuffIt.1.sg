@@ -1,0 +1,36 @@
+// Detect It Easy: detection rule file
+
+// The StuffIt envelope starts at the PE overlay and points past its license
+// block to the actual archive. The offset is relative to that envelope.
+meta("sfx", "StuffIt SFX");
+
+function readStuffItDword(nOffset) {
+    return PE.readByte(nOffset) * 0x1000000 + PE.readByte(nOffset + 1) * 0x10000 +
+            PE.readByte(nOffset + 2) * 0x100 + PE.readByte(nOffset + 3);
+}
+
+function detect() {
+    var nSize = PE.getSize();
+    var nOverlay = PE.getOverlayOffset();
+    if (nOverlay < 0 || nOverlay + 12 > nSize || !PE.compareOverlay("BD05FEEF") ||
+            readStuffItDword(nOverlay + 4) > 0x7FFFFFFF) {
+        return result();
+    }
+
+    var nRelative = readStuffItDword(nOverlay + 8);
+    if (nRelative < 12 || nRelative > 0x1000000 || nRelative > nSize - nOverlay - 10) return result();
+    var nPayload = nOverlay + nRelative;
+
+    if (PE.compare("'StuffIt!'", nPayload)) {
+        sOptions = "StuffIt X payload";
+    } else if (nSize - nPayload >= 100 && PE.compare("'StuffIt (c)1997-'", nPayload) &&
+            PE.readByte(nPayload + 82) == 5) {
+        sOptions = "StuffIt 5 payload";
+    } else if (nSize - nPayload >= 30 && PE.compare("504B0304", nPayload) &&
+            PE.readWord(nPayload + 26) > 0 &&
+            PE.readWord(nPayload + 26) + PE.readWord(nPayload + 28) <= nSize - nPayload - 30) {
+        sOptions = "ZIP payload";
+    }
+    bDetected = sOptions != "";
+    return result();
+}

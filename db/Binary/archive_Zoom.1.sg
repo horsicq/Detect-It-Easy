@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+// ZOM5 header and cylinder chunk fields follow xxfclib filesystem/zoom.
+
+meta("archive", "Zoom disk image");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 119 || !Binary.compare("'ZOM5'") || Binary.readByte(6) !== 5) return result();
+
+    var first = Binary.readByte(4);
+    var last = Binary.readByte(5);
+    var note = Binary.read_uint32(28, _BE);
+    var chunk = 76 + (note ? note + 4 : 0);
+    if (last < first || last - first >= 160 || chunk > size - 43) return result();
+
+    var packed = Binary.read_uint16(chunk + 0x1A, _BE);
+    if (!packed || packed > size - chunk - 42) return result();
+
+    var sectors = 0;
+    for (var slot = 0; slot < 5; slot++) {
+        var cylinder = Binary.readByte(chunk + slot);
+        if (cylinder === 0xFF) continue;
+        var mask = Binary.read_uint32(chunk + 6 + slot * 4, _BE);
+        if (cylinder < first || cylinder > last || mask > 0x3FFFFF) return result();
+        while (mask) {
+            mask &= mask - 1;
+            sectors++;
+        }
+    }
+    var intermediate = Binary.read_uint16(chunk + 0x1C, _BE);
+    bDetected = sectors > 0 && (!intermediate || Binary.read_uint16(chunk + 0x1E, _BE) === sectors * 512);
+    return result();
+}

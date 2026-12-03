@@ -1,0 +1,36 @@
+// Detect It Easy: detection rule file
+// ZLWB version 1 (xxfclib archive/zlwb) stores zlib-compressed directory entries.
+
+meta("archive", "ZLWB");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 30 || !Binary.compare("'ZLWB'1A01000000")) return result();
+
+    var nCount = Binary.read_uint32(0x12, _LE);
+    var nDirectory = Binary.read_uint32(0x16, _LE);
+    if (nCount === 0) {
+        if (nDirectory !== 0) return result();
+        sOptions = "No indexed members";
+    } else {
+        if (nDirectory < 30 || nCount > 100000 || nDirectory + nCount * 24 > nSize) return result();
+
+        var nOffset = nDirectory;
+        for (var i = 0; i < nCount; i++) {
+            if (nOffset + 24 > nSize) return result();
+            var nBlobSize = Binary.read_uint32(nOffset + 4, _LE);
+            var nRecordSize = Binary.read_uint32(nOffset + 8, _LE);
+            if ((nRecordSize !== 0x110 && nRecordSize !== 0x228) || nBlobSize < 8 || nBlobSize > 0x100000 ||
+                nOffset + 16 + nBlobSize > nSize) return result();
+
+            var nCmf = Binary.read_uint8(nOffset + 16);
+            var nFlags = Binary.read_uint8(nOffset + 17);
+            if ((nCmf & 0x0F) !== 8 || nCmf > 0x78 || (nFlags & 0x20) !== 0 || (nCmf * 256 + nFlags) % 31 !== 0) return result();
+            nOffset += 16 + nBlobSize;
+        }
+    }
+
+    sVersion = "1";
+    bDetected = true;
+    return result();
+}

@@ -1,0 +1,32 @@
+// Detect It Easy: detection rule file
+// Single-member 3Com XPAK wrapper and codec prefix (xxfclib archive/xpak).
+
+meta("archive", "XPAK");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 36 || !Binary.compare("'XPAK'") || !Binary.compare("FFFE", 26)) return result();
+
+    var nArchiveSize = Binary.read_uint32(4, _LE);
+    var nRawSize = Binary.read_uint32(21, _LE);
+    var nEnd = Math.min(nSize, nArchiveSize);
+    if (nEnd < 36 || nRawSize > 0x10000000) return result();
+
+    var nWindow = Binary.read_uint16(28, _LE);
+    var nMaxMatch = Binary.read_uint16(30, _LE);
+    var nLimit = Binary.read_uint16(32, _LE);
+    if (nWindow < 0x200 || nWindow > 0x8000 || nMaxMatch < 0x100 || nMaxMatch > 0x4000 ||
+        nLimit < 0x200 || nLimit > 0x8000) return result();
+
+    var nStart = Binary.read_uint8(34);
+    var nMarker = nStart === 0xFF ? 34 : 34 + nStart;
+    if (nStart === 0 || nMarker + 1 >= nEnd || Binary.read_uint8(nMarker) !== 0xFF) return result();
+
+    var sMember = Binary.getString(8, 13);
+    if (!sMember.trim() || sMember.length >= 13 || /[^\x20-\x7e]|[\\/:]/.test(sMember) ||
+        !Binary.compare("00".repeat(13 - sMember.length), 8 + sMember.length)) return result();
+
+    if (nArchiveSize > nSize) sOptions = "Truncated stream";
+    bDetected = true;
+    return result();
+}

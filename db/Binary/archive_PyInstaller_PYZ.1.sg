@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+// PyInstaller ZlibArchiveReader: header and marshalled table of contents.
+
+meta("archive", "PyInstaller PYZ");
+
+function pyzStringTag(tag) {
+    tag &= 0x7F;
+    return tag === 0x73 || tag === 0x74 || tag === 0x75 || tag === 0x61 ||
+        tag === 0x41 || tag === 0x7A || tag === 0x5A;
+}
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 24 || !Binary.compare("'PYZ'00....0D0A")) return result();
+
+    var toc = Binary.read_uint32(8, _BE);
+    if (toc < 12 || toc > size - 12) return result();
+
+    var tag = Binary.readByte(toc) & 0x7F;
+    if (tag === 0x5B) {
+        var count = Binary.readDword(toc + 1);
+        var tuple = Binary.readByte(toc + 5) & 0x7F;
+        if (count < 1 || count > (size - toc - 5) / 7) return result();
+        if (tuple === 0x29) {
+            bDetected = Binary.readByte(toc + 6) === 2 && pyzStringTag(Binary.readByte(toc + 7));
+        } else if (tuple === 0x28) {
+            bDetected = Binary.readDword(toc + 6) === 2 && pyzStringTag(Binary.readByte(toc + 10));
+        }
+    } else if (tag === 0x7B) {
+        bDetected = pyzStringTag(Binary.readByte(toc + 1));
+    }
+    return result();
+}

@@ -1,0 +1,29 @@
+// Detect It Easy: detection rule file
+// Block layout and inter-block padding from xxfclib archive/mi10.
+
+meta("archive", "MI10 compressed data");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 19 || !Binary.compare("'MI10'")) return result();
+
+    var offset = 0;
+    for (var record = 0; record < 256; record++) {
+        if (offset > size - 19 || offset % 2 !== 0 || !Binary.compare("'MI10'", offset) || Binary.readByte(offset + 16) !== 0) {
+            return result();
+        }
+        var checksum = Binary.read_uint32(offset + 4, _BE);
+        var unpacked = Binary.read_uint32(offset + 8, _BE);
+        var packed = Binary.read_uint32(offset + 12, _BE);
+        if (unpacked < 1 || unpacked > 0x10000000 || packed < 1 || checksum > unpacked * 255 || packed > size - offset - 18) {
+            return result();
+        }
+        offset += 18 + packed;
+        for (var padding = 0; padding < 2 && offset < size && Binary.readByte(offset) === 0x6B; padding++) offset++;
+        if (offset === size) {
+            bDetected = true;
+            break;
+        }
+    }
+    return result();
+}

@@ -1,0 +1,48 @@
+// Detect It Easy: detection rule file
+
+// Some PalmDOC files retain the database and document headers even when
+// later record offsets point outside the available file data.
+meta("format", "PalmDOC document");
+
+function palmDocHeader(nAt, nEnd, nRecords) {
+    if (nAt + 12 > nEnd) return false;
+    var nCompression = Binary.read_uint16(nAt, _BE);
+    var nTextSize = Binary.read_uint32(nAt + 4, _BE);
+    var nTextRecords = Binary.read_uint16(nAt + 8, _BE);
+    return (nCompression == 1 || nCompression == 2) && Binary.read_uint16(nAt + 2, _BE) == 0 &&
+            nTextRecords > 0 && nTextRecords < nRecords && Binary.read_uint16(nAt + 10, _BE) == 4096 &&
+            nTextSize > 0 && nTextSize <= nTextRecords * 4096;
+}
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize < 112 || !Binary.compare("'TEXtREAd'", 60) || Binary.read_uint8(0) < 0x20 ||
+            (Binary.read_uint16(32, _BE) & 0x6001) != 0 || !Binary.compare("0000000000000000", 52) ||
+            Binary.read_uint32(72, _BE) != 0) {
+        return result();
+    }
+
+    var nRecords = Binary.read_uint16(76, _BE);
+    var nTableEnd = 78 + nRecords * 8;
+    if (nRecords < 3 || nTableEnd > nSize) return result();
+
+    var nFirst = Binary.read_uint32(78, _BE);
+    var nSecond = Binary.read_uint32(86, _BE);
+    if (nFirst < nTableEnd || nFirst > nTableEnd + 2 || nSecond != nFirst + 16 || nSecond >= nSize ||
+            (!palmDocHeader(nFirst, nSecond, nRecords) && (Binary.read_uint16(nFirst, _BE) != 0 ||
+                !palmDocHeader(nFirst + 2, nSecond, nRecords)))) {
+        return result();
+    }
+
+    var nPrevious = nSecond;
+    for (var nAt = 94; nAt < nTableEnd; nAt += 8) {
+        var nOffset = Binary.read_uint32(nAt, _BE);
+        if (nOffset <= nPrevious) return result();
+        nPrevious = nOffset;
+    }
+    if (nPrevious >= nSize) {
+        sOptions = "record offsets beyond available data";
+        bDetected = true;
+    }
+    return result();
+}

@@ -1,0 +1,49 @@
+// Detect It Easy: detection rule file
+
+// Some damaged Crusher! ARQ files have spaces where member headers normally
+// contain NULs. Verify the second header at a recoverable packed-size offset.
+meta("archive", "ARQ");
+
+function arqDamagedTrailer(nMember, nSize) {
+    if (nMember + 42 > nSize || !Binary.compare("67570401", nMember) ||
+            !Binary.compare("12..20", nMember + 5)) return -1;
+    var nSignature = Binary.read_uint8(nMember + 4);
+    var nNameSize = Binary.read_uint8(nMember + 6);
+    var nTrailer = nMember + 8 + nNameSize;
+    if ((nSignature != 0x30 && nSignature != 0x31) || nNameSize == 0 || nTrailer + 33 > nSize) return -1;
+
+    var sName = Binary.getString(nMember + 8, nNameSize);
+    var nMethod = Binary.read_uint8(nTrailer + 22);
+    if (sName.length != nNameSize || !/^[\x20-\x7e]+$/.test(sName) || (nMethod != 1 && nMethod != 2) ||
+            !Binary.compare("20202020", nTrailer + 6) || !Binary.compare("2020202020202020", nTrailer + 25)) {
+        return -1;
+    }
+
+    return nTrailer;
+}
+
+function detect() {
+    var nSize = Binary.getSize();
+    var nTrailer = arqDamagedTrailer(0, nSize);
+    if (nTrailer < 0) return result();
+
+    var aSizes = [0];
+    for (var nByte = 0, nPlace = 1; nByte < 4; nByte++, nPlace *= 256) {
+        var nValue = Binary.read_uint8(nTrailer + 10 + nByte);
+        var nCandidates = aSizes.length;
+        for (var nIndex = 0; nIndex < nCandidates; nIndex++) {
+            if (nValue == 0x20) aSizes.push(aSizes[nIndex]);
+            aSizes[nIndex] += nValue * nPlace;
+        }
+    }
+
+    for (var nCandidate = 0; nCandidate < aSizes.length; nCandidate++) {
+        var nNext = nTrailer + 33 + aSizes[nCandidate];
+        if (arqDamagedTrailer(nNext, nSize) >= 0) {
+            sOptions = "NUL bytes replaced with spaces in member headers";
+            bDetected = true;
+            break;
+        }
+    }
+    return result();
+}
