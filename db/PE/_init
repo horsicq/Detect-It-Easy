@@ -691,3 +691,58 @@ PE.isResourceNamePresentExp = function (sResourcePattern) {
 
     return aMatch;
 }
+
+/**
+ * Read the nonzero fixed file and product versions from valid version resources.
+ * Localized resources must agree on each version before it is returned.
+ */
+PE.getFixedVersionInfo = function () {
+    var sFileVersion = "";
+    var sProductVersion = "";
+    var bFileConflict = false;
+    var bProductConflict = false;
+
+    function readVersion(nOffset) {
+        return PE.readWord(nOffset + 2) + "." + PE.readWord(nOffset) + "." +
+            PE.readWord(nOffset + 6) + "." + PE.readWord(nOffset + 4);
+    }
+
+    for (var i = 0; i < PE.resource.length; i++) {
+        var resource = PE.resource[i];
+        if ((resource.Type !== "RT_VERSION" && resource.Type != 16) || resource.Size < 92) continue;
+
+        var nOffset = resource.Offset;
+        var nLength = PE.readWord(nOffset);
+        if (nLength < 92 || nLength > resource.Size ||
+            !PE.compare("34000000560053005F00560045005200530049004F004E005F0049004E0046004F000000....BD04EFFE00000100", nOffset + 2)) continue;
+
+        var sFile = readVersion(nOffset + 48);
+        var sProduct = readVersion(nOffset + 56);
+        if (sFile !== "0.0.0.0") {
+            if (sFileVersion && sFileVersion !== sFile) bFileConflict = true;
+            sFileVersion = sFile;
+        }
+        if (sProduct !== "0.0.0.0") {
+            if (sProductVersion && sProductVersion !== sProduct) bProductConflict = true;
+            sProductVersion = sProduct;
+        }
+    }
+
+    return {
+        FileVersion: bFileConflict ? "" : sFileVersion,
+        ProductVersion: bProductConflict ? "" : sProductVersion
+    };
+}
+
+/** Identify the Windows cabinet extractor stub independently of the payload. */
+PE.getWindowsCabinetStub = function () {
+    if (PE.compareOverlay("'wextract'", 16)) return "wextract";
+
+    if (PE.getVersionStringInfo("CompanyName").trim() !== "Microsoft Corporation") return "";
+
+    var sInternalName = PE.getVersionStringInfo("InternalName").trim();
+    var sOriginalName = PE.getVersionStringInfo("OriginalFilename").trim();
+    if (/^wextract(?:\.exe)?$/i.test(sInternalName) || /^wextract\.exe(?:\s*\.mui)?$/i.test(sOriginalName)) return "wextract";
+    if (/^sfxcab(?:\.exe)?$/i.test(sInternalName) || /^sfxcab\.exe(?:\s*\.mui)?$/i.test(sOriginalName)) return "sfxcab";
+    return "";
+}

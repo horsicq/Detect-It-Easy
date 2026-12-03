@@ -1,24 +1,44 @@
 // Detect It Easy: detection rule file
-// Author: hypn0 <hypn0@mail.ru>
+// Original rule by hypn0 <hypn0@mail.ru>
+
+includeScript("lha-sfx-version");
 
 meta("sfx", "LZH");
 
+function _winSfx32HasLhaHeader(offset) {
+    var size = PE.getSize();
+    if (offset > size - 26 || !PE.compare("'-lh'..'-'", offset + 2)) return false;
+    if (PE.read_uint8(offset + 20) === 0) return _lhaSfxHasLevelZeroMember(PE, offset);
+    if (PE.read_uint8(offset + 20) !== 2) return false;
+
+    var headerSize = PE.read_uint16(offset);
+    var packedSize = PE.read_uint32(offset + 7);
+    return headerSize >= 26 && headerSize <= size - offset && packedSize <= size - offset - headerSize;
+}
+
 function detect() {
     if (PE.compareEP("64a1........558bec6a..68........68........50a1........648925........8b0d")) {
-        if (PE.compareOverlay("....'-lh'..'-'")) {
-            sVersion = "2.60.w32";
-            sOptions = "by Yoshi 1991 / mH 1995 / Micco 1997-99";
-            bDetected = true;
-        } else if (PE.compareOverlay("........'-lh'..'-'")) {
-            sVersion = "2.71.X";
+        if (PE.compareOverlay("....'-lh'..'-'") || PE.compareOverlay("........'-lh'..'-'")) {
             sOptions = "by Yoshi 1991 / mH 1995 / Micco 1997-99";
             bDetected = true;
         }
-    } else if (PE.compareEP("a1........c1e0..a3........575133c0bf........b9........3bcf") && //Borland C++
+    } else if (PE.compareEP("a1........c1e0..a3........575133c0bf........b9........3bcf") && // Borland C++
         PE.isSignaturePresent(PE.getOverlayOffset(), Math.min(4096, PE.getOverlaySize()), "'-lh'..'-'")) {
         sOptions = "custom";
         bDetected = true;
     }
 
+    if (!PE.compare("'LHA'27's SFX '", 0x24) || !PE.isOverlayPresent()) return result();
+    var overlay = PE.getOverlayOffset();
+    if (!_winSfx32HasLhaHeader(overlay) && !_winSfx32HasLhaHeader(overlay + 2)) return result();
+
+    var name = /^WinSFX32[MU]?\b/.exec(PE.getVersionStringInfo("FileDescription"));
+    if (!name || !/^LZHSFX(?:32|3U)\.EXE$/i.test(PE.getVersionStringInfo("OriginalFilename")) ||
+        PE.getVersionStringInfo("LegalCopyright").indexOf("Micco") === -1) return result();
+
+    sOptions = name[0];
+    bDetected = true;
+    var fileVersion = PE.getFileVersion().trim().replace(/, */g, ".");
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(fileVersion)) sVersion = fileVersion;
     return result();
 }

@@ -22,15 +22,27 @@ function detect() {
         var nLength = MSDOS.read_uint32(nSection + 16);
         if (nData < nHeaders + nSections * 40 || nLength < 44 || nLength > nSize - nData) return result();
 
-        // The GO32v2 compiler ID ends .data in the original 3.2.2 distribution.
-        var nId = nData + nLength - 44;
-        if (!MSDOS.compare("00000000", nId + 40)) return result();
-        var sId = MSDOS.getString(nId, 40);
-        if (/^FPC 3\.2\.2 \[\d{4}\/\d{2}\/\d{2}\] for i386 - Go32v2$/.test(sId)) {
+        // The ID appears inside .data in 2.x and ends .data in the verified 3.x releases.
+        var nEnd = nData + nLength;
+        var nPos = nData;
+        while (nPos <= nEnd - 44) {
+            var nId = MSDOS.findSignature(nPos, nEnd - nPos, "'FPC '");
+            if (nId < nPos || nId > nEnd - 44) break;
+            nPos = nId + 4;
+            var sId = MSDOS.getString(nId, 40);
+            var version = /^FPC (2\.0\.4|2\.6\.4|3\.0\.4|3\.2\.2) \[\d{4}\/\d{2}\/\d{2}\] for i386 - Go32v2$/.exec(sId);
+            if (!version || !MSDOS.compare("00", nId + 40)) continue;
+
+            var bAtEnd = nId === nEnd - 44 && MSDOS.compare("00000000", nId + 40);
+            if (!bAtEnd &&
+                (MSDOS.findSignature(nData, nLength, "'FPC cannot continue from exception, exiting due to signal '") === -1 ||
+                 MSDOS.findSignature(nData, nLength, "'FPC double exception, exiting due to signal '") === -1)) continue;
+
             sLang = "Pascal";
-            sVersion = "3.2.2";
+            sVersion = version[1];
             sOptions = "GO32v2 runtime";
             bDetected = true;
+            break;
         }
         return result();
     }

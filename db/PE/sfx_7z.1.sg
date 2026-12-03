@@ -5,45 +5,44 @@
 meta("sfx", "7-Zip");
 
 function detect() {
-    if (PE.compareOverlay("';!@Install@!UTF-8!'")) {
+    if (PE.compareOverlay("';!@Install@!UTF-8!'") ||
+        PE.compareOverlay("EFBBBF';!@Install@!UTF-8!'") ||
+        (PE.compareOverlay("0D0A';!@Install@!UTF-8!'") &&
+            PE.isSignaturePresent(PE.getOverlayOffset(), Math.min(0x2000, PE.getOverlaySize()), "'7z'BCAF271C"))) {
         sType = "installer";
-        var sManifest = PE.getManifest();
-        var aVersion = sManifest.match(/(\n?)version="(.*?)"/);
-        if (aVersion) {
-            sVersion = aVersion[2];
-            if (aVersion[1]) {
-                sOptions = "new";
-            }
-        } else if (aVersion = sManifest.match(/Archive v(\d.*?)<\/desc/)) {
-            sVersion = aVersion[1];
-        }
         bDetected = true;
     } else if (PE.compareOverlay("'7z'BCAF271C")) {
         bDetected = true;
-    } else if (PE.compareOverlay("efbbbf';!@Install@!UTF-8!'")) {
-        sType = "installer";
-        bDetected = true;
     }
 
-    if (bDetected) {
-        if (PE.getVersionStringInfo("InternalName") == "7z.sfx" || PE.getVersionStringInfo("InternalName") == "7zS2.sfx") {
-            sVersion = PE.getVersionStringInfo("FileVersion");
-            if (!sVersion) {
-                sVersion = PE.getFileVersion().replace(/\.0\.0$/, "");
-            }
-        }
-
-        if (!sVersion && PE.section[".rdata"]) {
-            var nVersionOffset = PE.findString(PE.section[".rdata"].FileOffset, PE.section[".rdata"].FileSize, "7-Zip version:");
-            if (nVersionOffset != -1) {
-                sVersion = PE.getString(nVersionOffset + 16, 4);
-            }
+    var sProduct = PE.getVersionStringInfo("ProductName");
+    var sModule = PE.getVersionStringInfo("InternalName") || PE.getVersionStringInfo("OriginalFilename");
+    var bKnownModule = /^7-Zip(?:\s|$)/i.test(sProduct) &&
+        /^(?:7z(?:Con|S|SD|S2|S2con)?\.sfx|7zipInstall(?:\.exe)?)$/i.test(sModule);
+    if (bKnownModule) {
+        sVersion = PE.getVersionStringInfo("FileVersion");
+        if (!sVersion) {
+            sVersion = PE.getFileVersion().replace(/\.0\.0$/, "");
+            if (sVersion === "0.0") sVersion = "";
         }
     }
 
-    // Ported from Nauz File Detector (SpecAbstract modules/nfd_pe.cpp:4318): the product name alone, with or without an archive
-    if (!bDetected && !PE.isNet() && PE.getVersionStringInfo("ProductName").indexOf("7-Zip") != -1) {
-        sVersion = PE.getVersionStringInfo("ProductVersion");
+    // The XML declaration and third-party package resources identify other versions.
+    if (bDetected && !sVersion && PE.section[".rdata"]) {
+        var sVersionLabel = "7-Zip version:";
+        var oSection = PE.section[".rdata"];
+        var nVersionOffset = PE.findString(oSection.FileOffset, oSection.FileSize, sVersionLabel);
+        if (nVersionOffset !== -1) {
+            nVersionOffset += sVersionLabel.length;
+            var nLength = Math.min(24, oSection.FileOffset + oSection.FileSize - nVersionOffset);
+            if (nLength > 0) {
+                var aVersion = PE.getString(nVersionOffset, nLength).match(/^\s*(\d+(?:\.\d+){1,3})/);
+                if (aVersion) sVersion = aVersion[1];
+            }
+        }
+    }
+
+    if (!bDetected && !PE.isNet() && sProduct.indexOf("7-Zip") !== -1) {
         bDetected = true;
     }
 
