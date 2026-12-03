@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// DOS catalogue layout from xxfclib formats/game/cat.
+
+meta("archive", "DOS game resource catalogue (.CAT)");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 50) return result();
+    var count = Binary.read_uint16(0);
+    var offset = 2 + count * 24;
+    if (count < 2 || offset > size || Binary.read_uint32(22) !== offset) return result();
+
+    var complete = 0;
+    for (var entry = 2; entry < 2 + count * 24; entry += 24) {
+        if (Binary.read_uint32(entry + 20) !== offset) return result();
+        for (var i = 0; i < 12; i++) {
+            var c = Binary.readByte(entry + i);
+            if (c === 0 && i > 0) break;
+            if (c < 0x20 || c === 0x7F) return result();
+        }
+        var length = Binary.read_uint32(entry + 16);
+        offset += length;
+        if (length > 0 && offset <= size) complete++;
+    }
+
+    // A truncated catalogue needs an intact directory and multiple complete members.
+    if (offset < size || (offset > size && complete < 8)) return result();
+    if (offset > size) sOptions = "Truncated payload";
+    bDetected = true;
+    return result();
+}
