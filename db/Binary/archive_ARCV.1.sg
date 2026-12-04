@@ -21,12 +21,32 @@ function detect() {
     var nRawSize = Binary.read_uint32(nFields, _LE);
     var nPackedSize = Binary.read_uint32(nFields + 4, _LE);
     var nChunkHeaderSize = Binary.read_uint16(nHeaderSize + 6, _LE);
+    var nChunkSize = Binary.read_uint32(nHeaderSize + 12, _LE);
     if (nRawSize === 0 || nRawSize > 0x40000000 || nPackedSize === 0 || nPackedSize > 0x40000000 ||
-        nChunkHeaderSize < 16 || nChunkHeaderSize > 4096 || nPackedSize !== Binary.read_uint32(nHeaderSize + 12, _LE) ||
-        nHeaderSize + nChunkHeaderSize + nPackedSize > nSize) return result();
+        nChunkHeaderSize < 16 || nChunkHeaderSize > 4096) return result();
 
     var nFirstNameByte = Binary.read_uint8(13);
     if (nFirstNameByte < 0x20 || nFirstNameByte === 0x7f) return result();
+
+    var nChunkEnd = nHeaderSize + nChunkHeaderSize + nChunkSize;
+    if (nChunkSize !== nPackedSize || nChunkEnd > nSize) {
+        // The ARCV 1.10 header stores the total packed size. A continuation
+        // volume stores only one CHNK record with a smaller packed size.
+        if (nVersion !== 0x0110 || nChunkHeaderSize !== 16 || nChunkSize === 0 ||
+            Binary.read_uint16(nHeaderSize + 4, _LE) !== nVersion ||
+            Binary.read_uint32(nFields + 30, _LE) !== nHeaderSize ||
+            Binary.read_uint32(8, _LE) !== 0x40 ||
+            !/^[a-z0-9_][a-z0-9_.-]*$/.test(Binary.getString(13, nNameSize))) return result();
+        var nContinuation = Binary.read_uint32(nHeaderSize + 8, _LE);
+        if (nContinuation === 1 && nChunkSize < nPackedSize && nChunkEnd === nSize) {
+            sOptions = "Spanned member";
+        } else if (nContinuation === 0 && nChunkSize === nPackedSize &&
+                   nHeaderSize + nChunkHeaderSize < nSize && nChunkEnd > nSize) {
+            sOptions = "Truncated member";
+        } else {
+            return result();
+        }
+    }
 
     sVersion = nVersion === 0x0100 ? "1.00" : "1.10";
     bDetected = true;
