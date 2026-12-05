@@ -1,0 +1,85 @@
+// Detect It Easy: detection rule file
+// Author: Henglie <ebhenglie@gmail.com>
+
+// https://github.com/tauri-apps/tauri
+meta("library", "Tauri");
+
+function detect() {
+    if (PE.isNet() || PE.isDriver() || PE.getNumberOfImports() < 3) return;
+
+    var rdataSection = PE.section[".rdata"];
+
+    if (!rdataSection || rdataSection.FileSize < 0x1000) return;
+
+    var nSectionOffset = rdataSection.FileOffset,
+        nSectionSize = rdataSection.FileSize;
+
+    // Require the Tauri protocol origin plus an independent Tauri runtime marker
+    // so plain wry/tao binaries (which reference "tauri-apps/tao") do not match.
+    if (PE.findString(nSectionOffset, nSectionSize, "tauri://localhost") !== -1) {
+        var hasV2Internals = PE.findString(nSectionOffset, nSectionSize, "__TAURI_INTERNALS__") !== -1;
+        var hasV1Internals = !hasV2Internals &&
+            (PE.findString(nSectionOffset, nSectionSize, "__TAURI_POST_MESSAGE__") !== -1 ||
+                PE.findString(nSectionOffset, nSectionSize, "__TAURI_METADATA__") !== -1);
+        var hasWindowEvents = hasV2Internals || hasV1Internals ||
+            (PE.findString(nSectionOffset, nSectionSize, "tauri://close-requested") !== -1 &&
+                PE.findString(nSectionOffset, nSectionSize, "tauri://destroyed") !== -1);
+
+        if (hasWindowEvents) {
+            var sCrateVersion = findTauriCrateVersion(nSectionOffset, nSectionSize);
+
+            if (sCrateVersion) {
+                sVersion = sCrateVersion;
+            } else if (hasV2Internals) {
+                sVersion = "2.X+";
+            } else if (hasV1Internals) {
+                sVersion = "1.X";
+            }
+
+            bDetected = true;
+        }
+    }
+
+    return result();
+}
+
+/**
+ * Extracts the Tauri crate version from Cargo source paths embedded in .rdata.
+ *
+ * @param {number} nSectionOffset - File offset of the .rdata section.
+ * @param {number} nSectionSize - Size of the .rdata section in bytes.
+ * @returns {string} Semantic version string if found, otherwise an empty string.
+ */
+function findTauriCrateVersion(nSectionOffset, nSectionSize) {
+    var nSectionEnd = nSectionOffset + nSectionSize,
+        nOffset = nSectionOffset,
+        nAttempts = 0;
+
+    while (nOffset < nSectionEnd && nAttempts < 512) {
+        var nFoundOffset = PE.findString(nOffset, nSectionEnd - nOffset, "tauri-");
+
+        if (nFoundOffset === -1) {
+            break;
+        }
+
+        nAttempts++;
+
+        if (nFoundOffset > nSectionOffset) {
+            var nPrevByte = PE.readByte(nFoundOffset - 1);
+
+            // Ensure "tauri-" begins a crate directory segment rather than a suffix like "foo-tauri-".
+            if (nPrevByte === 0x5C || nPrevByte === 0x2F) {
+                var sCandidate = PE.getString(nFoundOffset, 48);
+                var aMatch = sCandidate.match(/^tauri-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)[\\\/]src[\\\/]/);
+
+                if (aMatch) {
+                    return aMatch[1];
+                }
+            }
+        }
+
+        nOffset = nFoundOffset + 6;
+    }
+
+    return "";
+}
