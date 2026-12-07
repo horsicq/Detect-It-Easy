@@ -1,0 +1,34 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+meta("installer", "ARC v2");
+
+function detect() {
+    var nSize = NE.getSize();
+    var nArchive = NE.findSignature(0, Math.min(nSize, 0x20000), "'ARCV'00020e00............'BLCK'0002");
+    if (nArchive == -1) return result();
+
+    // The launcher is shared across products. Read member headers to identify F-MACROW.
+    var nOffset = nArchive + 14;
+    var bSetup = false, bExecutable = false, bSettings = false;
+    for (var i = 0; i < 128 && nOffset <= nSize - 46; ++i) {
+        if (!NE.compare("'BLCK'0002", nOffset)) break;
+        var nHeader = NE.readWord(nOffset + 6);
+        var nPacked = NE.readDword(nOffset + 12);
+        var nName = NE.readByte(nOffset + 16);
+        if (nName == 0 || nHeader != 45 + nName || nHeader > nSize - nOffset ||
+            nPacked < 0 || nPacked > nSize - nOffset - nHeader) break;
+
+        bDetected = true;
+        var sMember = NE.getString(nOffset + 17, nName).toLowerCase();
+        if (sMember == "setup.stx") bSetup = true;
+        if (sMember == "f-macrow.exe") bExecutable = true;
+        if (sMember == "f-macrow.ini") bSettings = true;
+        if (bSetup && bExecutable && bSettings) {
+            sOptions = "F-MACROW";
+            break;
+        }
+        nOffset += nHeader + nPacked;
+    }
+    return result();
+}
