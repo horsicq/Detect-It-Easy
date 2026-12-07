@@ -12,6 +12,9 @@ function detect() {
     var nOffset = nArchive + 14;
     var bSetup = false, bExecutable = false, bSettings = false;
     for (var i = 0; i < 128 && nOffset <= nSize - 46; ++i) {
+        // Some installers append a separate ARCV stream for the product files.
+        if (NE.compare("'ARCV'00020e00............'BLCK'0002", nOffset)) nOffset += 14;
+        if (nOffset > nSize - 46) break;
         if (!NE.compare("'BLCK'0002", nOffset)) break;
         var nHeader = NE.readWord(nOffset + 6);
         var nPacked = NE.readDword(nOffset + 12);
@@ -20,10 +23,10 @@ function detect() {
             nPacked < 0 || nPacked > nSize - nOffset - nHeader) break;
 
         bDetected = true;
-        var sMember = NE.getString(nOffset + 17, nName).toLowerCase();
-        if (sMember == "setup.stx") bSetup = true;
-        if (sMember == "f-macrow.exe") bExecutable = true;
-        if (sMember == "f-macrow.ini") bSettings = true;
+        var nMember = nOffset + 17;
+        if (nName == 9 && NE.compare("'setup.stx'", nMember)) bSetup = true;
+        if (nName == 12 && NE.compare("'f-macrow.exe'", nMember)) bExecutable = true;
+        if (nName == 12 && NE.compare("'f-macrow.ini'", nMember)) bSettings = true;
         if (bSetup && bExecutable && bSettings) {
             sOptions = "F-MACROW";
             break;
