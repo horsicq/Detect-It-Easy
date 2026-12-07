@@ -1,0 +1,27 @@
+// Detect It Easy: detection rule file
+// Author: hors<horsicq@gmail.com>
+
+meta("sfx", "Squeeze It");
+
+function detect() {
+    if (!MSDOS.isOverlayPresent()) return result();
+    var offset = MSDOS.getOverlayOffset();
+    var end = MSDOS.getSize();
+    if (offset > end - 30 || !MSDOS.compare("'HLSQZ1'", offset)) return result();
+
+    // The verified SFX layout puts a checksummed member after the eight-byte banner.
+    var member = offset + 8;
+    var length = MSDOS.readByte(member);
+    var data = member + length + 2;
+    if (length < 19 || data >= end) return result();
+    var method = MSDOS.readByte(member + 2) & 15;
+    var packed = MSDOS.readDword(member + 3);
+    if (method > 4 || packed < 0 || packed >= end - data ||
+            (method === 0 && packed !== MSDOS.readDword(member + 7)))
+        return result();
+
+    var checksum = 0;
+    for (var i = member + 2; i < data; ++i) checksum += MSDOS.readByte(i);
+    bDetected = (checksum & 255) === MSDOS.readByte(member + 1);
+    return result();
+}

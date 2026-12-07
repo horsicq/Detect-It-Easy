@@ -1,0 +1,45 @@
+// Detect It Easy: detection rule file
+// Author: hors<horsicq@gmail.com>
+
+meta("sfx", "SWAG Disk Update");
+
+function detect() {
+    if (!MSDOS.isOverlayPresent()) return result();
+    var offset = MSDOS.getOverlayOffset();
+    var end = MSDOS.getSize() - 129;
+    if (offset > end - 187 || !MSDOS.compare("'-sw1-'", offset + 2)) return result();
+    var count = MSDOS.readWord(end + 127);
+    if (!count || count > 4096 || MSDOS.readByte(end) > 60 || MSDOS.readByte(end + 61) > 65)
+        return result();
+
+    for (var entry = 0; entry < count; ++entry) {
+        if (offset > end - 187 || !MSDOS.compare("'-sw1-'", offset + 2)) return result();
+        var header = MSDOS.readByte(offset);
+        var name = MSDOS.readByte(offset + 186);
+        if (!name || name > 12 || header !== 187 + name || offset + header + 2 > end)
+            return result();
+
+        var checksum = 0;
+        for (var i = 2; i < header + 2; ++i) checksum += MSDOS.readByte(offset + i);
+        if ((checksum & 255) !== MSDOS.readByte(offset + 1)) return result();
+        for (var j = 0; j < name; ++j) {
+            var ch = MSDOS.readByte(offset + 187 + j);
+            if (ch < 32 || ch > 126) return result();
+        }
+
+        var packed = MSDOS.readDword(offset + 7);
+        if (packed < 0 || packed > end - offset - header - 2 || MSDOS.readDword(offset + 11) > 67108864)
+            return result();
+        offset += header + 2 + packed;
+    }
+
+    // Some releases repeat the footer, with an optional zero after the last member.
+    if (offset === end - 129 || offset === end - 130) {
+        for (var k = 0; k < 129; ++k)
+            if (MSDOS.readByte(end - 129 + k) !== MSDOS.readByte(end + k)) return result();
+        end -= 129;
+    }
+    if (offset === end - 1 && MSDOS.readByte(offset) === 0) ++offset;
+    bDetected = offset === end;
+    return result();
+}
