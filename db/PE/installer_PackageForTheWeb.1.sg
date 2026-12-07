@@ -12,5 +12,41 @@ function detect() {
         }
     }
 
+    // Earlier stubs carry a length-prefixed 32 21 24 65 header and an appended cabinet.
+    var nOverlaySize = PE.getOverlaySize();
+    if (nOverlaySize < 44 || !PE.compareOverlay("........32212465") ||
+        PE.getVersionStringInfo("FileDescription") != "PackageForTheWeb Stub") return result();
+
+    var nOverlay = PE.getOverlayOffset();
+    var nPrefix = PE.readDword(nOverlay);
+    if (nPrefix < 4 || nPrefix > nOverlaySize - 40) return result();
+    var nCab = nOverlay + 4 + nPrefix;
+    if (!PE.compare("'MSCF'00000000", nCab)) return result();
+
+    var nCabSize = PE.readDword(nCab + 8);
+    var nTable = PE.readDword(nCab + 16);
+    if (nCabSize < 36 || nCabSize > nOverlaySize - 4 - nPrefix || nTable < 36 || nTable > nCabSize - 17)
+        return result();
+
+    bDetected = true;
+    sVersion = PE.getVersionStringInfo("FileVersion");
+    sOptions = "InstallShield";
+
+    // The NHL workflow handles this patch only. Identify its three cabinet members.
+    if (PE.readWord(nCab + 28) == 3) {
+        var nOffset = nCab + nTable;
+        var nEnd = nCab + nCabSize;
+        var aNames = [];
+        for (var i = 0; i < 3 && nOffset <= nEnd - 17; ++i) {
+            var nName = nOffset + 16;
+            var sFile = PE.getString(nName, Math.min(256, nEnd - nName));
+            if (!sFile || nName + sFile.length >= nEnd || PE.readByte(nName + sFile.length) != 0) break;
+            aNames.push(sFile.replace(/^\\/, "").toLowerCase());
+            nOffset = nName + sFile.length + 1;
+        }
+        if (aNames.indexOf("nhlroster2.exe") != -1 && aNames.indexOf("nhl99000.dbf") != -1 &&
+            aNames.indexOf("nhl99001.dbf") != -1) sOptions = "NHL 99 Roster Update II";
+    }
+
     return result();
 }
