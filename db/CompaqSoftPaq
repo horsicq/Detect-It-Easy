@@ -1,0 +1,36 @@
+// Detect It Easy: shared detection helpers
+// Author: hors <horsicq@gmail.com>
+
+function isCompaqSoftPaq4Descriptor(at, size) {
+    var flags = File.readDword(at + 4);
+    if (flags !== 0 && flags !== 8) return false;
+
+    var count = flags === 0 ? 4 : 5;
+    var entry = at + (flags === 0 ? 8 : 12);
+    var zipIndex = count - 2;
+    var end = at + 64;
+    for (var i = 0; i < count; ++i, entry += 8) {
+        var length = File.readDword(entry);
+        var offset = File.readDword(entry + 4);
+        if (offset !== end || length > size - offset) return false;
+        if (i === zipIndex) {
+            var nameLength = File.readByte(offset);
+            if (nameLength < 5 || nameLength > 64 || length < 1 + nameLength + 30 ||
+                !File.compare("'PK'0304", offset + 1 + nameLength)) return false;
+        }
+        end = offset + length;
+    }
+    return end === size || (end + 8 === size && File.compare("00....0012EFCDAB", end));
+}
+
+function detectCompaqSoftPaq4(start) {
+    var size = File.getSize();
+    var limit = Math.min(size, 0x100000);
+    for (var n = 0; n < 128 && start + 64 <= limit; ++n) {
+        var at = File.findSignature(start, limit - start, "'!3PS'");
+        if (at < 0 || at + 64 > limit) return false;
+        if (isCompaqSoftPaq4Descriptor(at, size)) return true;
+        start = at + 4;
+    }
+    return false;
+}
