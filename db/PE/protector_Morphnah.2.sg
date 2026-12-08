@@ -4,6 +4,15 @@
 meta("protector", "Morphnah");
 
 function detect() {
+    var pohernah = detectPohernah();
+    if (pohernah) {
+        sName = "Pohernah";
+        sVersion = pohernah;
+        sOptions = "TEA section loader";
+        bDetected = true;
+        return result();
+    }
+
     if (PE.compareEP("558bec87e55de9$$$$$$$$558bec83ec..5356576064a1........8b40..8945..64a1........c740")) {
         sVersion = "1.0.7";
         bDetected = true;
@@ -39,4 +48,35 @@ function detect() {
     }
 
     return result();
+}
+
+function detectPohernah() {
+    if (!PE.is32() || PE.isNet()) return "";
+    var count = PE.getNumberOfSections(), loader = PE.section[count - 1];
+    var entry = PE.getEntryPointOffset();
+    if (count < 2 || count > 65 || !loader || loader.Name != ".nah" || loader.FileOffset != entry ||
+        loader.FileSize < 0x15d || entry + loader.FileSize > PE.getSize() ||
+        !PE.compareEP("60E8000000005D81ED")) return "";
+
+    // Both profiles keep the descriptor table pointer and count in the clear.
+    var selfEncrypted = loader.FileSize >= 0x1b2 &&
+        PE.compareEP("31C04083F0..403D........75..BE........EB..EB..8B85........83F8..75..31C001EE3D9900000074..8B8D........300E4046EBED", 0x0d) &&
+        PE.compare("68B979379E5A", entry + 0x110);
+    if (!selfEncrypted &&
+        (!PE.compareEP("8BBD........8B8D........B8........01E880300583F9007471817F1CAB000000", 0x0d) ||
+         !PE.compareEP("66B9..006683F900", 0x3f) ||
+         !PE.isSignaturePresent(entry + 0xd1, 0x57, "68B979379E"))) return "";
+
+    var descriptor = PE.VAToOffset(PE.readDword(entry + (selfEncrypted ? 0x17e : 0x12d)));
+    var entries = PE.readDword(entry + (selfEncrypted ? 0x186 : 0x135));
+    var table = PE.readDword(0x3c) + 24;
+    table += PE.readWord(table - 4);
+    if (descriptor != table || entries != count - 1 || descriptor + entries * 40 > entry) return "";
+    var marked = false;
+    for (var i = 0; i < entries; ++i)
+        if (PE.readDword(descriptor + i * 40 + 0x1c) == 0xab) marked = true;
+    if (!marked) return "";
+    if (selfEncrypted) return "1.0.3";
+    var passes = PE.readWord(entry + 0x41);
+    return passes == 250 ? "1.0.1" : passes == 247 ? "1.0.2" : "";
 }

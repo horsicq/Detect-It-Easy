@@ -1,12 +1,13 @@
 // Detect It Easy: detection rule file
 // https://github.com/AnErrupTion/LoGiC.NET
-// No release is inferred from these copied runtime-helper implementations.
+// Version 1.5 is reported only for the watermarked full release.
 meta("protector", "LoGiC.NET");
 
 function detect() {
     if (!PE.isNet()) return result();
     var additive = PE.isNetObjectPresent("StringBuilder") && PE.isNetObjectPresent("ToCharArray") &&
         PE.isSignatureInSectionPresent(0, "FE090500202635B204");
+    var full15 = additive && isFullRelease15();
     var base64 = PE.isNetObjectPresent("FromBase64String") && PE.isNetObjectPresent("GetString") &&
         (PE.isNetObjectPresent("get_UTF8") || PE.isNetObjectPresent("get_UTF32"));
     if (!additive && !base64) return result();
@@ -25,7 +26,9 @@ function detect() {
         if (m && m.hasBody && !m.hasExceptionHandlers && m.owner == 1 && (m.flags & 0x10)) {
             var sig = m.signature.toLowerCase();
             if (additive && sig == "00060e0e0808080808") {
-                if (m.codeSize == 146 && matches(m, "FE090500202635B2043100FE09040020356A0700310073........FE0E0000FE0900006F........FE0E02002000000000FE0E03002B2FFE0C0200FE0C030093FE0E0100FE0C0000FE0C0100FE09020059D16F........26FE0C0300200100000058FE0E0300FE0C0300FE0C02008E6932C5FE090100203D3700002F00FE090400208E9F17002F00FE0C00006F........2A") ||
+                if (full15 && isFullReleaseDecoder(m)) {
+                    profile = "Full protection, MD5 overlay";
+                } else if (m.codeSize == 146 && matches(m, "FE090500202635B2043100FE09040020356A0700310073........FE0E0000FE0900006F........FE0E02002000000000FE0E03002B2FFE0C0200FE0C030093FE0E0100FE0C0000FE0C0100FE09020059D16F........26FE0C0300200100000058FE0E0300FE0C0300FE0C02008E6932C5FE090100203D3700002F00FE090400208E9F17002F00FE0C00006F........2A") ||
                     m.codeSize == 136 && matches(m, "FE090500202635B2043E0000000073........FE0E0000FE0900006F........FE0E02002000000000FE0E0300382F000000FE0C0200FE0C030093FE0E0100FE0C0000FE0C0100FE09020059D16F........26FE0C0300200100000058FE0E0300FE0C0300FE0C02008E693FC2FFFFFFFE090100203D3700003C00000000FE0C00006F........2A")) {
                     profile = "String encryption: additive UTF16";
                 }
@@ -41,6 +44,7 @@ function detect() {
             }
             if (profile && called(methods, i)) {
                 sOptions = profile;
+                if (full15 && profile == "Full protection, MD5 overlay") sVersion = "1.5";
                 if (probable) sType = "~protector";
                 bDetected = true;
                 break;
@@ -50,6 +54,28 @@ function detect() {
     }
 
     return result();
+}
+
+function isFullRelease15() {
+    if (PE.is64() || PE.getOverlaySize() != 16 ||
+        !PE.isNetObjectPresent("LoGiCdotNetAttribute") ||
+        PE.findSignatureInBlob_NET("010026'Obfuscated with LoGiC.NET version 1.5.'0000") < 0)
+        return false;
+    var end = PE.getOverlayOffset();
+    if (end <= 0 || end + 16 != PE.getSize() || end > 0x10000000) return false;
+    var digest = PE.calculateMD5(0, end);
+    return digest.length == 32 && PE.compare(digest, end);
+}
+
+function isFullReleaseDecoder(method) {
+    // The full release wraps constants in generated control-flow blocks.
+    // Match the fixed decoder entry and character loop without random operands.
+    var extent = method.codeSize;
+    return extent >= 0x100 && extent <= 0x400 &&
+        matches(method, "FE090500202635B20420FFFFFF7F") &&
+        PE.isSignaturePresent(method.codeOffset, extent,
+            "FE0C0100FE0C020093FE0E0300FE0C0000FE0C0300FE09020059D16F........26") &&
+        PE.compare("FE0C00006F........2A", method.codeOffset + extent - 10);
 }
 
 function matches(method, signature) {

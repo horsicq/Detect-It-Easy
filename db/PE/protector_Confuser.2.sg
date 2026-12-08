@@ -37,9 +37,39 @@ function detect() {
     } else if (bDetected && PE.isNetObjectPresent("DotNetPatcherPackerAttribute")) {
         sName = "ConfuserEx";
         sVersion = "DotNetPatcher mod";
+    } else if (bDetected && sName == "Confuser" && /^1\.9(?:\.|$)/.test(sVersion) && isClassicCompressor()) {
+        sOptions = "Compressor";
     }
 
     return result();
+}
+
+function isClassicCompressor() {
+    if (!PE.isNetObjectPresent("CompressShell") || !PE.isNetObjectPresent("LoadModule") ||
+        !PE.isNetObjectPresent("GetManifestResourceStream") || !PE.isNetObjectPresent("ResolveMethod") ||
+        !PE.isNetObjectPresent("RijndaelManaged") || !PE.isNetObjectPresent("CreateDecryptor")) return false;
+    var count = PE.getNumberOfNetMethods();
+    if (count > 0x10000) return false;
+    var main = false, decrypt = false, power = false, initializer = false;
+    for (var i = 1; i <= count; ++i) {
+        var method = PE.getNetMethodInfo(i);
+        if (!method || method.typeName != "CompressShell" || !method.hasBody || !(method.flags & 0x10)) continue;
+        var signature = method.signature.toUpperCase();
+        if (method.name == "Main" && signature == "0001081D0E" && method.hasExceptionHandlers &&
+            method.codeSize >= 0x90 && method.codeSize <= 0x200) {
+            var load = PE.findSignature(method.codeOffset, method.codeSize, "72......70..6F......0A80......04");
+            main = load >= 0 && PE.getNetUserString(PE.readDword(load + 1)) == "___.netmodule";
+        } else if (method.name == "Decrypt" && signature == "00011D051D05" && method.hasExceptionHandlers &&
+            method.codeSize >= 0x100 && method.codeSize <= 0x400) {
+            decrypt = true;
+        } else if (method.name == "modPow" && signature == "00030B0B0B0B" && method.codeSize <= 0x80) {
+            power = true;
+        } else if (method.name == ".cctor" && method.codeSize == 25 &&
+            PE.compare("72......7080......0421................80......042A", method.codeOffset)) {
+            initializer = true;
+        }
+    }
+    return main && decrypt && power && initializer;
 }
 
 function readConfuserVersion(offset) {

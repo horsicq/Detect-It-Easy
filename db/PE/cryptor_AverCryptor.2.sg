@@ -9,6 +9,9 @@
 meta("cryptor", "AverCryptor");
 
 function detect() {
+    // Pohernah 1.0.1/1.0.2 uses a similar prologue with a different key update.
+    if (PE.isSectionNamePresent(".nah") &&
+        PE.compareEP("01E880300583F9007471817F1CAB000000", 0x1e)) return result();
     if (PE.compareEP("60E8000000005D81ED........8BBD........8B8D........B8")) {
         bDetected = true;
 
@@ -17,7 +20,17 @@ function detect() {
             case 0xF7: sVersion = "1.02";
         }
 
-        if (!PE.isSectionNamePresent(".avc")) {
+        var loader = PE.section[PE.getNumberOfSections() - 1];
+        var entry = PE.getEntryPointOffset();
+        if (PE.is32() && !PE.isNet() && sVersion && loader && loader.Name == ".avc" &&
+            loader.FileOffset == entry && loader.FileSize >= 0x160 && entry + loader.FileSize <= PE.getSize() &&
+            PE.compareEP("03C580300583F9007471817F1CAB000000", 0x1e) &&
+            PE.compareEP("66B9..006683F900", 0x3f) &&
+            PE.isSignaturePresent(entry, 0x160, "68B979379E5A") &&
+            PE.isSignaturePresent(entry, 0x160, "83E907E2F1") &&
+            hasAverCryptorSections(entry)) {
+            sOptions = "TEA section loader";
+        } else if (!PE.isSectionNamePresent(".avc")) {
             sOptions = "modified";
         }
     }
@@ -35,4 +48,13 @@ function detect() {
     }
 
     return result();
+}
+
+function hasAverCryptorSections(entry) {
+    var count = PE.getNumberOfSections(), nt = PE.readDword(0x3c);
+    var table = nt + 24 + PE.readWord(nt + 20);
+    if (count < 2 || count > 96 || table + count * 40 > entry) return false;
+    for (var i = 0; i < count - 1; ++i)
+        if (PE.readDword(table + i * 40 + 0x1c) == 0xab) return true;
+    return false;
 }
