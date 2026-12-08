@@ -15,12 +15,33 @@ function getUPXVersion(nSize) {
     return sResult;
 }
 
+function getMZPackHeaderVersion() {
+    var nOffset = MSDOS.findString(0, Math.min(256, MSDOS.getSize()), "UPX!");
+    if (nOffset < 0 || nOffset + 27 > MSDOS.getSize() || MSDOS.readByte(nOffset + 5) !== 3)
+        return 0;
+    var nVersion = MSDOS.readByte(nOffset + 4);
+    if (nVersion < 10 || nVersion > 13)
+        return 0;
+    var nMethod = MSDOS.readByte(nOffset + 6);
+    if (nMethod !== 2 && nMethod !== 3 && nMethod !== 4 && nMethod !== 14)
+        return 0;
+    var nChecksum = 0;
+    for (var i = 4; i < 26; ++i)
+        nChecksum += MSDOS.readByte(nOffset + i);
+    return nChecksum % 251 === MSDOS.readByte(nOffset + 26) ? nVersion : 0;
+}
+
 function detect() {
     sVersion = getUPXVersion(Math.min(8192, MSDOS.getSize()));
     if (sVersion) {
         bDetected = true;
     } else {
-        if (MSDOS.compareEP("..............fcb430cd213c03")) {
+        var nPackVersion = getMZPackHeaderVersion();
+        if (nPackVersion) {
+            // The early DOS loader signature does not identify a release when a later pack header is present.
+            sOptions = "dos/exe, header v" + nPackVersion;
+            bDetected = true;
+        } else if (MSDOS.compareEP("..............fcb430cd213c03")) {
             sVersion = "3.X";
             bDetected = true;
         } else if (MSDOS.compareEP("B9....BE....89F71EA9....8CC805....8ED805....8EC0FDF3A5FC2E........73..92AFAD0E0E")) {

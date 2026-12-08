@@ -3,14 +3,34 @@
 
 meta("packer", "UPX");
 
+function getCOMPackHeaderVersion() {
+    var nOffset = Binary.findString(29, Math.min(18, Binary.getSize() - 29), "UPX!");
+    if (nOffset < 29 || nOffset + 22 > Binary.getSize() ||
+        Binary.readByte(nOffset + 5) !== 1 || Binary.readByte(nOffset + 6) !== 4)
+        return 0;
+    var nVersion = Binary.readByte(nOffset + 4);
+    if (nVersion < 10 || nVersion > 13)
+        return 0;
+    var nChecksum = 0;
+    for (var i = 4; i < 21; ++i)
+        nChecksum += Binary.readByte(nOffset + i);
+    return nChecksum % 251 === Binary.readByte(nOffset + 21) ? nVersion : 0;
+}
+
 function detect() {
     if (Binary.compare("b9....be....bf....fdf3a4fcf7e19387f783ee..19ed57")) {
         sVersion = "0.50";
         sOptions = "dos/com";
         bDetected = true;
     } else if (Binary.compare("81fc....77..cd20b9....be....bf....bb....fdf3a4fc87f783ee")) {
-        sVersion = "0.81-1.20";
-        sOptions = "dos/com";
+        var nPackVersion = getCOMPackHeaderVersion();
+        if (nPackVersion) {
+            // This loader and pack header span multiple releases. The header stores a format revision.
+            sOptions = "dos/com, header v" + nPackVersion;
+        } else {
+            sVersion = "0.81-1.20";
+            sOptions = "dos/com";
+        }
         bDetected = true;
     } else if (Binary.compare("b9....be....bf....bd....fdf3a4fcf7e19387f783c6..57e9")) {
         sVersion = "0.30-0.40";
