@@ -5,6 +5,8 @@
 meta("installer", "InstallShield");
 
 function detect() {
+    // InstallShield's deletion helpers are not installer executables.
+    if (/\b(?:deleter|deinstaller)\b/i.test(PE.getVersionStringInfo("FileDescription"))) return result();
     if (PE.compareEP("64a1........558bec6a..68........68........50648925........83ec..5356578965..ff15")) {
         if (PE.isOverlayPresent()) {
             nOffset = PE.readByte(PE.getOverlayOffset()) + PE.getOverlayOffset() + 12;
@@ -78,6 +80,19 @@ function detect() {
             sVersion = PE.getVersionStringInfo("FileVersion").replace(/, /g, ".").trim();
         }
         bDetected = true;
+    }
+
+    if (!bDetected && !PE.is64() && !PE.isNet()) {
+        var overlay = PE.getOverlayOffset();
+        var data = PE.section[".rdata"];
+        if (overlay > 0 && PE.getOverlaySize() > 0x1000 && data &&
+            PE.compare("........30007800", overlay) &&
+            PE.isSignaturePresent(overlay + 4, 0x100, "4400690073006B0031005C00") &&
+            PE.isSignaturePresent(data.FileOffset, data.FileSize, "65007800740072006100630074005F0061006C006C003A0000") &&
+            PE.isSignaturePresent(data.FileOffset, data.FileSize, "740065006D0070006400690073006B00310066006F006C006400650072003A0000")) {
+            sOptions = "Disk1 SFX";
+            bDetected = true;
+        }
     }
 
     if (!bDetected) {

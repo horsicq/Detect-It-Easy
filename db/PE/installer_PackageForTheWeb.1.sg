@@ -12,6 +12,24 @@ function detect() {
         }
     }
 
+    // Older PackageForTheWeb 1.x stores the cabinet in a dedicated PE section.
+    var cabinetSection = PE.section["_cabinet"];
+    if (cabinetSection && PE.getVersionStringInfo("FileDescription") == "PackageForTheWeb Stub") {
+        var nSection = cabinetSection.FileOffset;
+        var nSize = cabinetSection.FileSize;
+        var nEmbedded = PE.findSignature(nSection, Math.min(nSize, 0x1000), "'MSCF'00000000");
+        if (nEmbedded != -1 && nEmbedded >= nSection && nEmbedded <= nSection + nSize - 36) {
+            var nEmbeddedSize = PE.readDword(nEmbedded + 8);
+            var nEmbeddedTable = PE.readDword(nEmbedded + 16);
+            if (nEmbeddedSize >= 36 && nEmbeddedSize <= nSection + nSize - nEmbedded &&
+                nEmbeddedTable >= 36 && nEmbeddedTable <= nEmbeddedSize - 17) {
+                bDetected = true;
+                sVersion = PE.getVersionStringInfo("FileVersion");
+                sOptions = "InstallShield, embedded cabinet";
+            }
+        }
+    }
+
     // Earlier stubs carry a length-prefixed 32 21 24 65 header and an appended cabinet.
     var nOverlaySize = PE.getOverlaySize();
     if (nOverlaySize < 44 || !PE.compareOverlay("........32212465") ||

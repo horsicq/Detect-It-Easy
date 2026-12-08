@@ -9,5 +9,17 @@ function detect() {
         bDetected = true;
     }
 
+    // CRUNCH 1.0 starts the LZW stream with CLEAR (256), then 9-bit
+    // literals in little-endian bit order. Inspect the first two bytes
+    // of the original header only when this prefix is well defined.
+    var overlay = MSDOS.getOverlayOffset();
+    if (bDetected && overlay > 0 && overlay <= MSDOS.getSize() - 4) {
+        var prefix = MSDOS.readDword(overlay);
+        var first = (prefix >>> 9) & 0x1ff, second = (prefix >>> 18) & 0x1ff;
+        if ((prefix & 0x1ff) == 256 && first < 256 && second < 256) {
+            var magic = first | second << 8;
+            sOptions = magic == 0x5a4d || magic == 0x4d5a ? "MZ payload" : "COM payload";
+        }
+    }
     return result();
 }

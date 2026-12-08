@@ -9,7 +9,10 @@
 meta("protector", "DNGuard");
 
 function detect() {
-    if (PE.isNet() && PE.isNetGlobalCctorPresent()) {
+    if (hasSavedMethodTable()) {
+        sOptions = "HVM method table";
+        bDetected = true;
+    } else if (PE.isNet() && PE.isNetGlobalCctorPresent()) {
         if (_getNumberOfResults("protector") <= 1) {
             if (PE.isNetObjectPresent("ZYXDNGuarder") || PE.isNetObjectPresent("HVMRuntm.dll")) {
                 bDetected = true;
@@ -31,4 +34,27 @@ function detect() {
     }
 
     return result();
+}
+function hasSavedMethodTable() {
+    if (!PE.isNet() || PE.is64()) return false;
+    var optional = PE.readDword(0x3c) + 24;
+    var cli = PE.RVAToOffset(PE.readDword(optional + 208));
+    if (cli < 0 || cli > PE.getSize() - 0x48) return false;
+    var metadata = PE.RVAToOffset(PE.readDword(cli + 8));
+    if (metadata < 0x50 || metadata > PE.getSize() - 4 || !PE.compare("42534A42", metadata)) return false;
+    var header = metadata - 0x50;
+    if (!PE.compare("42534A42", header) || PE.readDword(header + 0x0c) != 1) return false;
+    var token = PE.readDword(header + 0x20), count = PE.readDword(header + 0x28);
+    var resources = PE.readDword(header + 0x38);
+    if (token <= 0x06000000 || token >= 0x06010000 || !count || count >= 0x10000 ||
+        !resources || resources >= 0x100) return false;
+    // The active metadata hides the saved method bodies from generic parsers.
+    var metadataSize = PE.readDword(cli + 12);
+    if (!metadataSize || metadataSize > PE.getSize() - metadata ||
+        !PE.isSignaturePresent(metadata, metadataSize, "00'ZYXDNGuarder'00") ||
+        !PE.isSignaturePresent(metadata, metadataSize, "00'Startup'00")) return false;
+    var table = PE.RVAToOffset(PE.readDword(header + 0x24));
+    var resourceTable = PE.RVAToOffset(PE.readDword(header + 0x3c));
+    return table > 0 && resourceTable == table + count * 4 &&
+        resourceTable + resources * 8 == header;
 }

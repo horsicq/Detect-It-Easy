@@ -39,6 +39,8 @@ function detect() {
         sVersion = "DotNetPatcher mod";
     } else if (bDetected && sName == "Confuser" && /^1\.9(?:\.|$)/.test(sVersion) && isClassicCompressor()) {
         sOptions = "Compressor";
+    } else if (bDetected && sName == "ConfuserEx" && /^1\.6(?:\.|$)/.test(sVersion)) {
+        sOptions = confuserExProfile();
     }
 
     return result();
@@ -92,4 +94,29 @@ function getConfuserWatermark(prefix) {
     // rather than in application user strings or a fixed PE section.
     var offset = PE.findSignatureInBlob_NET("'" + prefix + "'");
     return offset !== -1 ? readConfuserVersion(offset + prefix.length) : String();
+}
+
+function confuserExProfile() {
+    var compressor = PE.isNetObjectPresent("ResolveSignature") && PE.isNetObjectPresent("GCHandle") &&
+        PE.isNetObjectPresent("Decompress");
+    var constants = PE.isNetObjectPresent("InitializeArray") && PE.isNetObjectPresent("GetString");
+    var count = PE.getNumberOfNetMethods();
+    if ((!compressor && !constants) || count > 0x10000) return "";
+    var decrypt = false, main = false, decode = 0, initializer = false;
+    for (var i = 1; i <= count; ++i) {
+        var method = PE.getNetMethodInfo(i);
+        if (!method || !method.hasBody || !(method.flags & 0x10)) continue;
+        var signature = method.signature.toUpperCase();
+        if (compressor && method.name == "Main" && signature == "0001081D0E") main = true;
+        if (compressor && method.name == "Decrypt" && /^000211(?:[0-9A-F]{2}){1,4}1D0909$/.test(signature) &&
+            PE.isSignaturePresent(method.codeOffset, method.codeSize, "2089C03F14") &&
+            PE.isSignaturePresent(method.codeOffset, method.codeSize, "20FB564D44")) decrypt = true;
+        if (constants && method.owner == 1) {
+            if (method.name == ".cctor") initializer = true;
+            if (/^1001011E000[89]$/.test(signature)) ++decode;
+        }
+    }
+    if (main && decrypt) return "Compressor loader";
+    if (!compressor && initializer && decode == 1) return "Normal string constants";
+    return "";
 }
