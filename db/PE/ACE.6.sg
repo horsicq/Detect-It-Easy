@@ -3,8 +3,43 @@
 
 includeScript("ACE");
 
+function aceHeaderLength(at, size) {
+    if (at < 0 || at + 4 > size) return 0;
+    var length = PE.readWord(at + 2);
+    if (length < 3 || length > 1024 || length > size - at - 4) return 0;
+    var crc = -1;
+    for (var i = 0; i < length; ++i) {
+        crc ^= PE.readByte(at + 4 + i);
+        for (var bit = 0; bit < 8; ++bit) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    return (crc & 0xffff) === PE.readWord(at) ? length : 0;
+}
+
+function detectEmbeddedAce() {
+    var size = PE.getSize();
+    var limit = Math.min(size, 0x400000);
+    for (var i = 0, start = 7; i < 32 && start < limit; ++i) {
+        var signature = PE.findSignature(start, limit - start, "'**ACE**'");
+        if (signature < 0) return;
+        start = signature + 7;
+        var header = signature - 7;
+        if (PE.readByte(header + 4) !== 0) continue;
+        var length = aceHeaderLength(header, size);
+        if (length < 27) continue;
+        var member = header + 4 + length;
+        var memberLength = aceHeaderLength(member, size);
+        if (memberLength < 31 || PE.readByte(member + 4) !== 1 || !(PE.readWord(member + 5) & 1) ||
+            PE.readDword(member + 7) > size - member - 4 - memberLength) continue;
+        bDetected = true;
+        sVersion = "2";
+        sOptions = "embedded";
+        return;
+    }
+}
+
 function detect() {
     detect_ACE(0);
+    if (!bDetected) detectEmbeddedAce();
 
     return result();
 }
