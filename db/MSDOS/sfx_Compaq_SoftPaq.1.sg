@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+meta("sfx", "Compaq SoftPaq");
+
+function detect() {
+    var size = MSDOS.getSize();
+    var pages = MSDOS.readWord(4);
+    var image = (pages - 1) * 512 + (MSDOS.readWord(2) || 512);
+    if (!pages || image < 64 || image >= size) return result();
+
+    var at = MSDOS.findSignature(image, Math.min(size - image, 0x20000), "'!3PS'");
+    if (at >= 0 && at + 64 <= size && MSDOS.readDword(at + 12) == at + 64) {
+        bDetected = true;
+        sVersion = "4";
+    } else if (MSDOS.compare("'PKLITE Copr. 199'", 0x1e)) {
+        at = MSDOS.findSignature(image, size - image, "'[FIT]'000100");
+        if (at >= 0 && at + 20 <= size && MSDOS.readDword(at + 16) == at) {
+            bDetected = true;
+            sVersion = "2";
+        }
+    } else if (MSDOS.compare("6C6B6C9D", 0x10) && MSDOS.compare("F00263230000ED23", 0x20)) {
+        var tail = Math.max(image, size - 4096);
+        at = MSDOS.findSignature(tail, size - tail, "'FIT00'");
+        if (at >= 0 && at + 21 <= size && (MSDOS.readByte(at + 5) == 49 || MSDOS.readByte(at + 5) == 50) &&
+            MSDOS.readByte(at + 12) == 0 && MSDOS.readDword(at + 13) == 0 &&
+            MSDOS.readDword(at + 17) >= image && MSDOS.readDword(at + 17) < at) {
+            bDetected = true;
+            sVersion = "1";
+        }
+    }
+    return result();
+}
