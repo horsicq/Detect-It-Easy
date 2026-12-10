@@ -4,6 +4,26 @@
 // https://upx.github.io/
 meta("packer", "UPX");
 
+// PackHeader: 'UPX!', version, format, method, level. It follows the
+// compressed data, so take the last one matching the l_info version/format.
+function getUPXCompression(nOffset, nSize, nVersion, nFormat) {
+    var nMethod = -1;
+    var nEnd = nOffset + nSize;
+    while (nOffset < nEnd - 8) {
+        var nHeader = MACH.findSignature(nOffset, nEnd - nOffset, "'UPX!'");
+        if (nHeader === -1 || nHeader > nEnd - 8) break;
+        if (MACH.readByte(nHeader + 4) === nVersion && MACH.readByte(nHeader + 5) === nFormat) {
+            nMethod = MACH.readByte(nHeader + 6);
+        }
+        nOffset = nHeader + 4;
+    }
+    // From https://github.com/upx/upx/blob/devel/src/conf.h
+    if (nMethod >= 2 && nMethod <= 10) return "NRV";
+    if (nMethod === 14) return "LZMA";
+    if (nMethod === 15) return "zlib";
+    return "";
+}
+
 function detect() {
     var nSection = MACH.getSectionNumber("upxTEXT");
     var nSize = MACH.getSize();
@@ -25,6 +45,9 @@ function detect() {
             if (nFormat === 29 || nFormat === 32 || nFormat === 34 ||
                 nFormat === 37 || nFormat === 131 || nFormat === 139) {
                 bDetected = true;
+                var sCompression = getUPXCompression(nSectionOffset + 12,
+                    nSectionSize - 12, MACH.readByte(nSectionOffset + 10), nFormat);
+                if (sCompression) sOptions = sOptions.append(sCompression);
 
                 var nEntryPoint = MACH.getEntryPointOffset();
                 var nLoaderSize = MACH.readByte(nSectionOffset + 8) +
