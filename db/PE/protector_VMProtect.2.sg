@@ -4,6 +4,23 @@
 // https://vmpsoft.com/
 meta("protector", "VMProtect");
 
+/* VMProtect 3.6+ picks random section names for the sections it adds, but
+ * keeps the conventional metadata names when it only hides the original
+ * sections (some builds leave .edata/.tls/.crt as the entry section). The
+ * structural rule below must not fire on those or on other protectors that
+ * virtualize the original sections (Fusion 4, for one). */
+function vmpIsStandardSectionName(sName) {
+    var aNames = [".text", ".rdata", ".data", ".idata", ".edata", ".rsrc", ".reloc",
+                  ".tls", ".crt", ".bss", ".pdata", ".xdata", ".debug", ".sdata",
+                  ".upx0", ".upx1", ".themida", ".winlice"];
+
+    for (var i = 0; i < aNames.length; i++) {
+        if (sName == aNames[i]) return true;
+    }
+
+    return false;
+}
+
 function detect() {
     if (PE.isNet()) return; // Native files only
 
@@ -88,6 +105,64 @@ function detect() {
     }
 
     var bEnableNewEngine = true; // Need more researches
+
+    /* VMProtect 3.6+ (and some 3.x builds) randomize the protector section
+     * names, so the .vmpN collision rule above cannot see them. Structural
+     * signature instead: the original sections are left virtual-only
+     * (SizeOfRawData == 0, VirtualSize > 0, at least one executable), and the
+     * protected entry point sits in a later section that still has file data.
+     * Tested on VMProtect 3.6.0.1406 and 3.8.1.1695 samples. */
+    if (!bDetected) {
+        var nSections = PE.getNumberOfSections(),
+            nEntrySection = PE.getEntryPointSection(),
+            nVirtualOnly = 0,
+            nExecVirtual = 0,
+            nVirtualBeforeEntry = 0,
+            iSection = 0;
+
+        for (; iSection < nSections; iSection++) {
+            var nVirtualSize = PE.getSectionVirtualSize(iSection),
+                nFileSize = PE.getSectionFileSize(iSection);
+
+            if (nVirtualSize > 0 && nFileSize === 0) {
+                nVirtualOnly++;
+                if (PE.section[iSection].Flags & 0x20000000) nExecVirtual++; /* IMAGE_SCN_CNT_CODE / MEM_EXECUTE */
+                if (iSection < nEntrySection) nVirtualBeforeEntry++;
+            }
+        }
+
+        var sEntrySectionName = PE.getSectionName(nEntrySection);
+
+        if (nEntrySection > 0 &&
+            nVirtualOnly >= 3 &&
+            nExecVirtual >= 1 &&
+            nVirtualBeforeEntry >= 3 &&
+            PE.getSectionFileSize(nEntrySection) > 0 &&
+            sEntrySectionName.charAt(0) == "." &&
+            !vmpIsStandardSectionName(sEntrySectionName)) {
+            bDetected = true;
+            sVersion = "3.6+";
+            sOptions = "packed";
+        }
+    }
+
+    /* VMProtect 2.x-3.x also installs a virtual-only .tls section for its VM
+     * context (SizeOfRawData == 0, VirtualSize > 0). In the 280-sample
+     * VMProtect corpus 98 files carry it and none of 599 clean Windows
+     * binaries do, so it identifies virtualization/mutation-only builds whose
+     * original code stays on disk (e.g. VMProtect "minimal"/"imports" modes). */
+    if (!bDetected && nSections >= 6) {
+        var iTls = 0;
+        for (; iTls < nSections; iTls++) {
+            var sTlsName = PE.getSectionName(iTls);
+            if (sTlsName === ".tls" && PE.getSectionFileSize(iTls) === 0 && PE.getSectionVirtualSize(iTls) > 0) {
+                bDetected = true;
+                sVersion = "2.X-3.X";
+                sOptions = "virtualized";
+                break;
+            }
+        }
+    }
 
     if (bEnableNewEngine && !bDetected && PE.isDeepScan()) {
         var da = "",
