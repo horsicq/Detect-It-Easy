@@ -9,6 +9,28 @@ meta("protector", "VMProtect");
  * sections (some builds leave .edata/.tls/.crt as the entry section). The
  * structural rule below must not fire on those or on other protectors that
  * virtualize the original sections (Fusion 4, for one). */
+/* VMProtect 3.x names its own sections "." plus three random printable
+ * characters. A virtual-only .tls alone also appears in ASPack, FishPE and
+ * many other packers; require at least one such random name as well. */
+function vmpHasRandomSectionName() {
+    var nSections = PE.getNumberOfSections();
+    var i = 0;
+
+    for (; i < nSections; i++) {
+        var sName = PE.getSectionName(i);
+
+        if (sName.length == 4 && sName.charAt(0) == ".") {
+            var c1 = sName.charAt(1), c2 = sName.charAt(2), c3 = sName.charAt(3);
+
+            if (c1 > "!" && c1 < "~" && c2 > "!" && c2 < "~" && c3 > "!" && c3 < "~" &&
+                !vmpIsStandardSectionName(sName))
+                return true;
+        }
+    }
+
+    return false;
+}
+
 function vmpIsStandardSectionName(sName) {
     var aNames = [".text", ".rdata", ".data", ".idata", ".edata", ".rsrc", ".reloc",
                   ".tls", ".crt", ".bss", ".pdata", ".xdata", ".debug", ".sdata",
@@ -152,7 +174,7 @@ function detect() {
      * VMProtect corpus 98 files carry it and none of 599 clean Windows
      * binaries do, so it identifies virtualization/mutation-only builds whose
      * original code stays on disk (e.g. VMProtect "minimal"/"imports" modes). */
-    if (!bDetected && nSections >= 6) {
+    if (!bDetected && nSections >= 6 && vmpHasRandomSectionName()) {
         var iTls = 0;
         for (; iTls < nSections; iTls++) {
             var sTlsName = PE.getSectionName(iTls);
