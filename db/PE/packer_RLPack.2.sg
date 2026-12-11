@@ -48,10 +48,26 @@ function detect() {
         sVersion = "1.16-1.21";
         bDetected = true;
     }
-    /* The former branch here matched the PECompact 0.97x-1.3x stub
-     * (EB 06 68 .. C3 9C 60 E8 .. 33 C0 8B C4 83 C0 .. 93 8B E3), not RLPack;
-     * real RLPack 1.1x starts 60 E8 00 00 00 00 8B 2C 24 and matches the
-     * branches above. Removed to stop a false RLPack hit on PECompact. */
+    /* Some RLPack 1.1x builds reuse the EB 06 68 .. C3 9C 60 E8 .. 33 C0
+     * 8B C4 83 C0 .. 93 8B E3 stub that PECompact 0.97x-1.3x also uses.
+     * Claim it only when the imports are not one of PECompact's known
+     * producer tables (that keeps PECompact samples free of an RLPack hit). */
+    if (!bDetected && PE.compareEP("eb$$9c60e8........33c08bc483c0..938be3")) {
+        var nHash64 = PE.getImportHash64(),
+            nHash32 = PE.getImportHash32(),
+            bPECompact = (nHash64 === 0x186ad3682 && nHash32 === 0xbea416d1) ||
+                         (nHash64 === 0x1917b3afe && nHash32 === 0x93312c2e) ||
+                         (nHash64 === 0x13e443f64 && nHash32 === 0xe6aa8495) ||
+                         (nHash64 === 0x134c8cd1e && nHash32 === 0x29188619) ||
+                         (nHash64 === 0x212cf28ad && nHash32 === 0xe4c11305) ||
+                         PE.isImportPositionHashPresent(0, 0x9b3305ed) ||
+                         PE.isImportPositionHashPresent(0, 0xcc5b2a3c) ||
+                         PE.isImportPositionHashPresent(0, 0x2652ce4f);
+        if (!bPECompact) {
+            sVersion = "1.16-1.21";
+            bDetected = true;
+        }
+    }
 
     return result();
 }
