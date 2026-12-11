@@ -45,6 +45,29 @@ function detect() {
             }
         }
     } else if (PE.readDword(0x3c) === 0x10 &&
+               PE.compare("0b01", 0x28) &&
+               (PE.compare("0b01", PE.getEntryPointOffset()) ||
+                PE.compare("50450000", PE.getEntryPointOffset()))) {
+        // Compact header: e_lfanew overlaps the DOS header (0x10), the real
+        // optional header sits at 0x28 and the entry point is a second copy of
+        // the header inside the first section. The producer tag is 46 bytes
+        // into that copy (0x36/0x38/0x39 for 0.36 beta/0.38/0.39-0.399).
+        bDetected = true;
+        // The copy starts either at the optional header magic (tag at +46)
+        // or four bytes earlier at the PE signature (tag at +27, 0.35).
+        switch (PE.readByte(PE.getEntryPointOffset() + (PE.compare("50450000", PE.getEntryPointOffset()) ? 27 : 46))) {
+            case 0x35: sVersion = "0.35 beta"; break;
+            case 0x36: sVersion = "0.36 beta"; break;
+            case 0x37: sVersion = "0.37 beta"; break;
+            case 0x38: sVersion = "0.38"; break;
+            case 0x39: sVersion = "0.39 final/0.399"; break;
+        }
+    } else if (PE.readDword(0x3c) === 0x10 && PE.isSectionNamePresent(".Upack")) {
+        // Damaged/scrambled compact header (0.35) or a producer whose optional
+        // header no longer parses: the .Upack section name is the marker.
+        sVersion = "0.3X";
+        bDetected = true;
+    } else if (PE.readDword(0x3c) === 0x10 &&
                PE.compare("0b01", 0x28) && PE.readDword(0x38) === 0x1018) {
         // Compact outputs execute the decoder inside the overlapping COFF
         // header. API-name strings alone also survive in unpacked images.
