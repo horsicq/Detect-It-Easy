@@ -1,11 +1,11 @@
 // Detect It Easy: shared Portable Sound Format tag reader
 // Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
 // https://gist.github.com/SaxxonPike/a0b47f8579aad703b842001b24d40c00
-function readPsfTags() {
+function readPsfTags(format) {
     if (X.Sz() < 16) return;
     var start = 16 + X.U32(4, _LE) + X.U32(8, _LE);
     if (start + 5 > X.Sz() || !X.c("'[TAG]'", start)) {
-        sVersion += " library";
+        if (!format) sVersion += " library";
         return;
     }
     start += 5;
@@ -19,15 +19,72 @@ function readPsfTags() {
         psfby: "ripper", dsfby: "ripper", ssfby: "ripper", usfby: "ripper", gsfby: "ripper",
         snsfby: "ripper", qsfby: "ripper", ncsfby: "ripper", "2sfby": "ripper", _lib: "library"
     };
+    if (format) {
+        labels[format + "by"] = "ripper";
+        labels[format + "_mode"] = "mode";
+        labels[format + "_sound"] = "sound";
+        labels.loop_start = "loop start";
+        labels.loop_length = "loop length";
+        labels.volume = "volume";
+    }
     var lines = text.split("\n");
     for (var i = 0, count = 0; i < lines.length && count < 32; i++) {
         var separator = lines[i].indexOf("=");
         if (separator <= 0) continue;
         var key = lines[i].slice(0, separator).trim().toLowerCase();
+        if (format && /^_lib(?:[2-9]|[1-9][0-9]+)$/.test(key))
+            labels[key] = "library " + key.slice(4);
         if (!labels.hasOwnProperty(key)) continue;
         var value = lines[i].slice(separator + 1).trim();
         if (!value) continue;
         sOption(addEllipsis(value, 160), labels[key] + ": ");
         count++;
     }
+}
+
+// 3SF, WSF, CSF, HSF and GCSF share the PSF container. Their reserved area
+// can be absent on mini tracks. A descriptor, when present, is platform-specific.
+function detectNintendoPsf(format, name, descriptors) {
+    var size = X.Sz();
+    if (size < 16) return false;
+    var reserved = X.U32(4, _LE), length = X.U32(8, _LE);
+    var program = 16 + reserved, end = program + length;
+    if (end > size || (end < size && (size - end < 5 || !X.c("'[TAG]'", end)))) return false;
+
+    if (reserved) {
+        if (reserved < 8) return false;
+        var magic = X.SA(16, 4);
+        if (!descriptors.hasOwnProperty(magic) || reserved < descriptors[magic] || !X.U32(20, _LE))
+            return false;
+    }
+
+    var crc = X.U32(12, _LE);
+    if (length) {
+        if (length < 8) return false;
+        var cmf = X.U8(program), flg = X.U8(program + 1);
+        if ((cmf & 15) !== 8 || cmf > 0x78 || (flg & 32) || (cmf * 256 + flg) % 31)
+            return false;
+        // Limit I/O for large game libraries during ordinary scans.
+        if ((length <= 0x1000000 || X.isDeepScan()) && X.crc32(program, length, 0xffffffff) !== crc)
+            return false;
+    } else {
+        if (crc !== 0) return false;
+        // A tag-only mini must actually refer to a library.
+        if (!reserved) {
+            var bytes = size - end - 5;
+            if (bytes <= 0) return false;
+            var tags = X.SC(end + 5, Math.min(65536, bytes), "UTF8");
+            if (!/(^|\n)[ \t]*_lib[ \t]*=[ \t]*[^\s]/i.test(tags)) return false;
+        }
+    }
+
+    audioModule.headerGroup = 2;
+    sName = name;
+    sVersion = "PSF " + Hex(X.U8(3));
+    bDetected = true;
+    if (X.isVerbose()) {
+        if (reserved) sOption(magic + " v" + X.U32(20, _LE), "descriptor: ");
+        readPsfTags(format);
+    }
+    return audioModule.finish();
 }

@@ -5,20 +5,31 @@
 meta("audio", "");
 
 function detect() {
-    if (!audioModule.eligible()) return false;
-    var nV;
+    if (!audioModule.eligible() || X.Sz() < 100 || !X.c("'CBT'")) return false;
+    var version = X.U8(3);
+    if (!isWithin(version, 1, 12)) return false;
 
-    function isComebackTracker() {
-        //ref REing PreTracker 1.5 which has CBT beta import routines
-        if (X.Sz() < 0x64 || !X.c("'CBT'") || !isWithin(nV = X.U8(3), 1, 12)) return;
-        // ecx = 0x10; eax = ecx+1; max = Math.min(0x10000,X.Sz());
-        // while(X.U8(ecx++));
-        return true
+    // The 50 original MUSIC resources from 8tease's m0dules use version 12.
+    // https://files.scene.org/view/parties/2017/revision17/wild/modules_by_8tease.zip
+    // Older beta layouts are unconfirmed. Keep their previous header check.
+    if (version === 12) {
+        var orders = X.U32(4, _LE), patterns = X.U32(8, _LE), data = X.U32(12, _LE);
+        var channels = X.U8(57), patternCount = X.U8(58), orderCount = X.U8(59);
+        if (orders !== 71 || !channels || !orderCount || !patternCount) return false;
+        if (patterns !== orders + 2 * channels * orderCount ||
+            patterns >= data || data >= X.Sz()) return false;
+        for (var p = orders; p < patterns; p += 2) {
+            if (X.U16(p, _LE) > patternCount) return false;
+        }
     }
-    if (isComebackTracker()) {
-        sName = "Manfred 'Pink' Linzner's Comeback Tracker module (.CBT)";
-        bDetected = 1;
-        sVersion = 'v' + nV + 'β'
+
+    sName = "Manfred 'Pink' Linzner's Comeback Tracker module (.CBT)";
+    sVersion = "v" + version + "β";
+    bDetected = true;
+    if (version === 12 && X.isVerbose()) {
+        sOptionT(X.SA(16, 20), "title: ");
+        sOptionT(X.SA(36, 20), "by: ");
+        sOption("ch:" + channels + " ord:" + orderCount + " ptn:" + patternCount);
     }
     return audioModule.finish();
 }
