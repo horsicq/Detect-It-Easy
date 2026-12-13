@@ -1,0 +1,48 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: VERHAAG_DIGITALFM
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var tmp0, inss, i = 0,
+        p = 0,
+        ord, ptn, optn;
+    var rptn, next;
+
+    function isDigitalFM() {
+        //ref https://verhaagr.home.xs4all.nl/dfm.zip / dfm.pas
+        if (!X.c("'DFM'1A") || X.U8(4) > 1 || [0, 1, 0x63].indexOf(X.U8(5)) < 0 || X.U8(6) > 0x20 ||
+            !isWithin(tmp0 = X.U8(0x27), 5, 0x1F)) return;
+        inss = [];
+        for (i = 0, p = 0x28; i < 32; i++, p += 12)
+            if (X.U8(p) > 11) return;
+            else inss.push(X.UCSD(p));
+        p += 0x160;
+        for (ord = ptn = i = 0; i < 128 && X.U8(p + i) != 0x80; i++, ord++) ptn = Math.max(ptn, X.U8(p + i) + 1);
+        for (i++; i < 128; i++)
+            if (X.U8(p + i)) return;
+        p += 0x80;
+        optn = X.U8(p++);
+        //from here the original code ignores the pattern count and just keeps reading patterns until EoF!
+        for (rptn = next = 0; rptn < optn && p < X.Sz(); rptn = next + 1) {
+            next = X.U8(p++);
+            for (i = 0; i < 64 * 9; i++)
+                if (X.U8(p++) & 0x80) p++
+        }
+        return true
+    }
+    if (isDigitalFM()) {
+        sName = "Rene Verhaag's Digital-FM module (.DFM)";
+        sVersion = 'v' + X.U8(4) + '.' + X.U8(5).padStart(2, '0');
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(X.SC(7, 32, 'CP1252'));
+            sOptionT(addEllipsis(inss.filter(funSampleName).join(' ')), 'ins/msg:"', '"');
+            sOption('ch:' + X.U8(6) + ' tmp0:' + tmp0 + ' ord:' + ord +
+                ' ptn:' + (ptn != optn ? ptn + '/' : '') + (rptn != optn ? rptn + '/' : '') + optn + ' sz:' + outSz(p));
+        }
+    }
+    return audioModule.finish();
+}

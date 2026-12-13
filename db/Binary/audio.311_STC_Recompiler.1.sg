@@ -1,0 +1,86 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: STMUSICSTCRECOMPV2_ST3
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var orntp, ptntp, j1, smptp, j2, ordp, j3;
+    var j4, fID, smp, p = 0,
+        ord, i = 0,
+        ptn;
+    var orn, base, j8, b, bad, sz = -1;
+
+    function isST3() {
+        //ref https://ay.strangled.net/Ay_Emul30.src.7z/Players.pas -> FoundST3
+        if (X.Sz() < 8) return;
+        orntp = X.U16(5);
+        if (orntp > X.Sz() - 6) return; //ST3 ornaments/STC patterns table ptr
+        ptntp = X.U16(7); //ST3 patterns table ptr
+        j1 = ptntp - orntp;
+        if (j1 <= 0) return;
+        smptp = X.U16(3); //samples table ptr
+        j2 = orntp - smptp;
+        if (j2 <= 0) return;
+        ordp = X.U16(1); //orderlist ptr
+        j3 = smptp - ordp;
+        if (j3 > X.Sz()) return;
+        j4 = ordp - 9;
+        if (j4 <= 0) return;
+        if (j4 % 130) {
+            if (j4 < 55 || (j4 - 55) % 130) return;
+            fID = true
+        } else fID = false;
+        smp = X.U8(smptp);
+        if (!isWithin(smp, 1, 16)) return; // smp # , j5
+        p = smp * 130 + 9 + (fID ? 55 : 0);
+        if (ordp != p) return;
+        ord = X.U8(p);
+        if (!ord) return; //pos # , j6
+
+        for (i = 0, ptn = 0; i < ord; i++) ptn = Math.max(ptn + 1, X.U8(p + 1 + i * 2))
+        p += ord * 2 + 1;
+        if (smptp != p && smptp != p + 2) return;
+        orn = X.U8(orntp);
+        if (!orn || orn > 16) return; // orn # , j7
+        p = smptp + smp * 2 + 1 + orn * 32;
+        if (orntp != p) return;
+        p += orn * 2 + 1;
+        if (X.U16(ptntp) != p) return;
+        base = X.U16(smptp + 1) - 9;
+        if (fID) base -= 55;
+        if (base < 0) return;
+        p = X.U16(orntp + 1) - base;
+        if (p != smptp + smp * 2 + 1) return;
+        for (i = p; i < p + 32; i++)
+            if (X.U8(i)) return;
+        j8 = -1;
+        p = ordp + 2;
+        for (i = 0; i < ord; i++) {
+            b = X.U8(p);
+            if (b % 6) return;
+            if (j8 < b) j8 = b;
+            p += 2
+        }
+        bad = '';
+        sz = ptntp + j8 + 6;
+        if (sz - 1 > X.Sz()) bad = bad.addIfNone('!short');
+        if (base + p > 65536) return;
+        return true;
+    }
+    if (X.isDeepScan() && isST3()) {
+        sName = "S.T. Music's Recompiler v2 rebuilt STC module (.ST3)";
+        sVersion = "v3.0";
+        bDetected = 1;
+        if (bad && !X.isVerbose()) sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            if (fID) {
+                sOptionT(decAnsi(9, 55, CPSpeccy, false, Chars0to1FSpeccy));
+                if (!X.c("'KSA SOFTWARE COMPILATION OF '", 9)) sOption(X.SA(9, 28), 'in: ');
+            }
+            sOption('ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' delay:' + X.U8(0) + " @" + Hex(base) + " sz:" + outSz(sz));
+        }
+    }
+    return audioModule.finish();
+}

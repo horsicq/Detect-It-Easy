@@ -1,0 +1,86 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: CREATIVELABS_CMF
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var nV, ic, bad, pins, pmus, p = 0,
+        ins;
+    var t = 0,
+        tp, ap, cp, ch, i = 0,
+        sz = -1;
+
+    function isCMF() {
+        if (!X.c("'CTMF'")) return false;
+        if (!isWithin(X.U16(4), 0x100, 0x101) || !isWithin(X.U16(8), 0x25, X.Sz() - 1)) return false;
+        //ref https://github.com/adplug/adplug/blob/master/src/cmf.cpp
+        // & https://moddingwiki.shikadi.net/wiki/CMF_Format
+        nV = X.U16(4, _LE);
+        ic = 0 /*invalid values for heuristics*/ ;
+        bad = '';
+        pins = X.U16(6, _LE);
+        pmus = X.U16(8, _LE); //instruments, music ptr
+        if (pmus <= pins) {
+            ic++;
+            bad = bad.addIfNone('!badptr')
+        }
+        if (nV >= 0x101) {
+            p = 0x28;
+            ins = X.U16(0x24)
+        } else {
+            p = 0x25;
+            ins = X.U8(0x24)
+        }
+        if ((t = Util.divu64(pmus - pins, 0x10)) != ins) {
+            ic++;
+            bad = bad.addIfNone('!inconsistentinscnt' + t)
+        }
+        tp = X.U16(0x0E, _LE);
+        if (tp && !isWithin(tp, p, pins - 1)) {
+            tp = 0;
+            ic++;
+            bad = bad.addIfNone('!badptr')
+        }
+        ap = X.U16(0x10, _LE);
+        if (ap && !isWithin(ap, p, pins - 1)) {
+            ap = 0;
+            ic++;
+            bad = bad.addIfNone('!badptr')
+        }
+        cp = X.U16(0x12, _LE);
+        if (cp && !isWithin(cp, p, pins - 1)) {
+            cp = 0;
+            ic++;
+            bad = bad.addIfNone('!badptr')
+        }
+        ch = 0;
+        for (i = 0x14; i < 0x24; i++) {
+            if ((t = X.U8(i)) == 1) ch++;
+            else if (t > 1) ic++
+        }
+        if (!ch) ic++;
+        sz = X.fSig(pmus, Math.min(0x10000, X.Sz()), "FF2F00");
+        if (sz < 0) {
+            sz = X.fSig(pmus, Math.min(0x10000, X.Sz()), "FF2FFE");
+            bad = bad.addIfNone('!badeof')
+        }
+        if (sz > 0) sz += 3;
+        return ic < 5
+    }
+    if (isCMF()) {
+        sName = "Creative Labs' Creative Music Format chiptune (.CMF)";
+        bDetected = 1;
+        sVersion = "v" + (nV >> 8) + "." + (nV & 0xFF);
+        if (bad != '') sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            if (tp) sOptionT(addEllipsis(X.SC(tp, 0x100, 'CP437')));
+            if (ap) sOptionT(addEllipsis(X.SC(ap, 0x100, 'CP437')), "by: ");
+            if (cp) sOptionT(addEllipsis(X.SC(cp, 0x100, 'CP437')));
+            if (nV >= 0x101 && X.U8(sz) == 0xFF) sz++; //a lot of v1.1 CMFs end in FF, enough to be significant?
+            sOption('ch:' + ch + ' ins:' + ins + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

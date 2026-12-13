@@ -1,0 +1,74 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: FAUST_GOATTRACKER_SNG
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var nV, x = 0,
+        p = 0,
+        ords, ptn, mptn, bad;
+    var ordc, q, i = 0,
+        t = 0,
+        ch, ins, inss;
+    var c = "",
+        j = 0;
+
+    if (/GTS[25!]/.test(X.SA(0, 4)) && X.U8(0x64) <= 32) {
+        audioModule.headerGroup = 2;
+        //ref https://github.com/leafo/goattracker2/blob/a78e7e5273bfbeb17c3777b1f5ceb63b8e6b4667/src/gsong.c#L177
+        sName = "Lasse 'Faust' Öörni's GoatTracker module (.SNG)";
+        bDetected = 1;
+        nV = X.U8(3) - 0x30;
+        if (nV < 0) nV = 1;
+        if (nV >= 2) sVersion = 'v2.' + nV;
+        else sVersion = 'v1.x';
+        x = X.U8(0x64);
+        p = 0x65;
+        ords = [];
+        ptn = mptn = 0;
+        bad = '';
+        for (ordc = 0; p < X.Sz();) {
+            q = X.U8(p);
+            if (!X.c("FF", p + q)) break;
+            for (i = 0, p++; i < q; i++)
+                if ((t = X.U8(p++)) <= 0xCF && t + 1 > mptn) mptn = t + 1;
+            ordc++;
+            ords.push(q);
+            p++
+        }
+        ch = 3;
+        if (ordc == x * 6) {
+            sVersion += ' stereo';
+            ch = 6
+        } else if (ordc != x * 3) bad = bad.addIfNone('!badordcnt');
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad, '/');
+        ins = nV >= 2 ? X.U8(p++) : 31;
+        inss = [];
+        for (i = 0; i < ins; i++) {
+            t = X.SC(p + (nV > 1 ? 9 : 8), 0x10, 'CP1250').trim();
+            if (t.length) inss.push(t);
+            if (nV > 1) p += 0x19;
+            else p += 0x18 + 2 * (X.U8(p + 7) >> 1);
+        }
+        for (i = 0; i < (nV == 1 ? 0 : nV == 2 ? 3 : 4); i++) p += 1 + 2 * X.U8(p); //skip the tables
+        ptn = X.U8(p++);
+        for (i = 0; i < ptn; i++) p += 1 + (nV == 1 ? 1 : 4) * X.U8(p);
+        if (nV == 1 && X.Sz() != p) p += 0x100; //the (optional?) filtertable at the end
+        if (X.isVerbose()) {
+            sOptionT(X.SC(4, 0x20, 'CP1250'));
+            if (x > 1) sOption(x, '×');
+            sOptionT(X.SC(0x24, 0x20, 'CP1250'), 'by: ');
+            sOptionT(X.SC(0x44, 0x20, 'CP1250'));
+            sOptionT(addEllipsis(inss.join(', '), 0xA0), 'ins/msg:"', '"');
+            for (i = 0, ordc = []; i < ords.length / ch; i++) {
+                for (c = j = 0; j < ch; j++) c += ords[i * ch + j];
+                ordc.push(c)
+            }
+            sOption('ch:' + ch + ' ord:' + ordc.join('+') + ' ptn:' + (ptn == mptn ? mptn : '/' + ptn) + ' ins:' + ins + ' sz:' +
+                outSz(p))
+        }
+    }
+    return audioModule.finish();
+}

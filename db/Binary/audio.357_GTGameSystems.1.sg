@@ -1,0 +1,47 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: SUTOR_GTGAMESYSTEMS_DUX
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var t = 0,
+        sz = -1,
+        smp, p = 0,
+        smpsz, ord;
+
+    function isDUX() {
+        //from the UADE player's RE
+        t = X.U32(0, _BE);
+        if (t < 0x70 || (t & 1) || !X.c("FFFF FFFFFFFF", t - 6)) return;
+        sz = t;
+        for (smp = 0, p = 4; p < 0x64; p += 12) { //8 samples
+            t = X.U32(p, _BE);
+            if ((t & 1) || t && t < 0x70 || t > sz) return;
+            if (t) smp++
+        }
+        if (!smp) return;
+        for (; p < 0x70; p += 4) {
+            t = X.U32(p, _BE);
+            if (t < 0x70 || (t & 1) || t > sz) return
+        }
+        if (!X.c("FFFF FFFFFFFF", p + t - 6)) return;
+        smpsz = X.U32(0x64, _BE);
+        p = 0x74 + smpsz; //p points to patterns? orderlist?
+        // what does this do?..
+        //for(q = 0; p < sz; p += 4) if((t = X.I16(p,_BE)) >= 0) q += t; else break;
+        //q >>= 4; unpsz = Util.div64(q*14187, 44336);
+        return true
+    }
+    if (isDUX()) {
+        sName = "Thomas Sutor & Gerald Bühner's GT Game Systems module (.DUX)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            ord = 1 + Util.div64(X.U32(0x68, _BE) - smpsz, 0x3C);
+            smpsz -= 0x70;
+            sOption('ord:' + ord + ' smp:' + smp + ' smpsz:' + Hex(smpsz) + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

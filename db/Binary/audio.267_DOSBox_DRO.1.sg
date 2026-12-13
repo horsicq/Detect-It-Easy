@@ -1,0 +1,99 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: DOSBOXRAWOPL
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var t = 0,
+        mV, MV, db, lenMS, dtsz, hw;
+    var dtofs, fmt, co, ds, dl, regcmdcnt, regmap;
+    var p = 0,
+        opl3on, reginit, i = 0,
+        creg, opl3en;
+
+    function isDRO() {
+        //ref https://github.com/ValleyBell/libvgm/blob/master/player/droplayer.cpp
+        if (!X.c("'DBRAWOPL'")) return;
+        if ((t = X.U32(8)) & 0xFF00FF00) {
+            sVersion = 'v0';
+            mV = MV = 0
+        } else if (!(t & 0x0000FFFF)) {
+            mV = X.U16(8);
+            MV = X.U16(0xA)
+        } else {
+            MV = X.U16(8);
+            mV = X.U16(0xA)
+        }
+        if (MV > 3) return;
+        //we only know about v2 but it may happen one day
+        if (MV) sVersion = 'v' + MV + '.' + mV.padStart(2, '0');
+        db = '';
+        switch (MV) {
+            case 0:
+                db = 'DOSBox 0.62';
+                lenMS = X.U32(8);
+                dtsz = X.U32(0xC);
+                hw = X.U8(0x10);
+                dtofs = 0x11; //fallthrough
+            case 1:
+                if (MV == 1) {
+                    db = 'DOSBox 0.63';
+                    lenMS = X.U32(0xC);
+                    dtsz = X.U32(0x10);
+                    hw = (t = X.U32(0x14)) <= 0xFF ? t : 0xFF;
+                    dtofs = 0x18;
+                }
+                if (hw == 1) hw = 2;
+                else if (hw == 2) hw = 1;
+                fmt = 0;
+                co = 0;
+                break;
+            case 2:
+                db = 'DOSBox 0.73';
+                dtsz = X.U32(0xC) << 1;
+                lenMS = X.U32(0x10);
+                hw = X.U8(0x14);
+                fmt = X.U8(0x15);
+                co = X.U8(0x16);
+                ds = X.U8(0x17);
+                dl = X.U8(0x18);
+                regcmdcnt = X.U8(0x19);
+                dtofs = 0x1A + regcmdcnt;
+                if (regcmdcnt > 0x80) regcmdcnt = 0x80;
+                regmap = X.readBytes(0x1A, regcmdcnt);
+                //scan init block
+                if (hw == 1) {
+                    p = dtofs;
+                    opl3on = 0;
+                    reginit = [];
+                    for (i = 0; i < 0x200; i++) reginit[i] = false;
+                    while (p < X.Sz()) {
+                        t = X.U8(p);
+                        if (t == ds || t == dl) break;
+                        if ((t & 0x7F) >= regcmdcnt) break;
+                        creg = ((t & 0x80) << 1) | regmap[t & 0x7F];
+                        reginit[creg] = true;
+                        if (creg == 0x105) opl3en = X.U8(p + 1);
+                        p += 2
+                    }
+                    if (reginit[0x105] && (opl3en & 1)) hw = 2;
+                }
+                hw = ['YM3812 (OPL2)', 'YM3812 (Dual OPL2)', 'YMF262 (OPL3)'].indexOf(hw);
+                if (hw === -1) hw = 'YMF262(portshift)';
+        }
+        return true
+    }
+    if (isDRO()) {
+        sName = "DOSBox Raw OPL chiptune (.DRO)";
+        sVersion = sVersion.appendS(hw, '#');
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOption('len: ' + secondsToTimeStr(Util.divu64(lenMS + 500, 1000)) + ' via: ' + db + ' packed:' + co +
+                ' sz:' + outSz(dtofs + dtsz))
+        }
+
+    }
+    return audioModule.finish();
+}

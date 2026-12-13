@@ -1,0 +1,71 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: URWANI_SOUNDFACTORY_PSF
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var sz = -1,
+        x = 0,
+        lastfound, p = 0,
+        t = 0,
+        m, smp;
+    var smpsz, q, d1, d4;
+
+    var smpp = [];
+
+    function isSoundfactory() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/Soundfactory/src/Soundfactory_v2.asm
+        if ((sz = X.U32(0, _BE)) > 0x200000 || sz > X.Sz()) return;
+        x = 16;
+        lastfound = false;
+        for (p = 0x13; p >= 4; p--) {
+            if ((t = X.U8(p)) > 0xF) return;
+            if (!lastfound && t) {
+                x = p - 4;
+                lastfound = true
+            }
+        }
+        m = X.U32(0x14, _BE);
+        for (p = 0x18; p < 0x114; p += 4) {
+            if ((t = X.U32(p, _BE)) > 0x200000 || t > sz) return false;
+            if (m > t) m = t
+        }
+        if (m != 0x114) return;
+        if (X.isDeepScan()) {
+            p = 0x114;
+            smp = smpsz = 0;
+            for (; p < sz - 8;) {
+                //seek 84h at an even offset
+                do {
+                    q = X.fSig(p, sz - 8 - p, "84");
+                    if (q < 0) {
+                        p = sz;
+                        continue
+                    } else p = q + (q % 2)
+                } while (p < sz && !q % 2);
+                //_log("found "+Hex(q))
+                if (p < sz && (d1 = X.U8(p + 1)) <= 0x1F) {
+                    d1 >>= 2;
+                    smpp[d1] = p;
+                    d4 = X.U16(p + 2, _BE) << 1;
+                    smpsz += d4 - 38;
+                    smp++;
+                    p += d4
+                } else p += 2;
+            }
+            if (!smp || smp > 32) return;
+        }
+        return true
+    }
+    if (isSoundfactory()) {
+        sName = "Z.Urwani & T.Kolbe's Soundfactory module (.PSF)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            sOption((X.isDeepScan() ? 'smp:' + smp + ' smpsz:' + Hex(smpsz) + ' ' : '') + 'sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

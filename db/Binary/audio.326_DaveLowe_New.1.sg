@@ -1,0 +1,122 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: DAVELOWE_NEW
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var a1, d1, a2, d2, d0, t = 0,
+        fmt;
+    var x = 0,
+        p = 0,
+        bad, sz = -1,
+        smp;
+
+    function isDaveLoweNew() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/DaveLoweNew/src/Dave Lowe New.s
+        // ref Dave Lowe New_v2.asm
+        a1 = 0;
+        d1 = X.I16(0, _BE);
+        if (d1 === 4) {
+            if (!X.U32(0x18, _BE)) a1 += 4
+        } else if (d1 === 8) a1 += 4;
+        else return false;
+        a1 += 4;
+        a2 = a1;
+        for (d2 = 0; d2 < 4; d2++) { //FirstCheck
+            if (X.I16(a1, _BE)) return false;
+            a1 += 2;
+            d1 = X.I16(a1, _BE);
+            a1 += 2;
+            if (d1 <= 0 || (d1 & 1)) return false;
+        }
+        for (d0 = 0; d0 < 4; d0++) { //SecondCheck
+            a1 = d1 = X.I32(a2, _BE);
+            a2 += 4;
+            d2 = X.I32(a1, _BE);
+            if (X.I16(a1, _BE)) return false;
+            a1 += 2;
+            d1 = X.I16(a1, _BE);
+            a1 += 2;
+            if (d1 <= 0 || (d1 & 1)) return false;
+            a1 = d2;
+            t = X.I16(a1, _BE);
+            if (t === 0x30) {
+                a1 += 2;
+                t = X.I16(a1, _BE);
+            }
+            if (t === 12) {
+                a1 += 6;
+                t = X.I16(a1, _BE);
+                a1 += 2;
+                if (t === 4) break;
+            }
+        }
+        d2 = X.I32(a1, _BE);
+        if (X.I16(d2, _BE) != 1) return false;
+        a1 = a2 = d2 >> 16;
+        if (a1) return false;
+        fmt = 1;
+        if (!X.U32(0x18, _BE)) {
+            fmt = 0;
+            x = (X.I16(2, _BE) - 8) >> 5
+        } else {
+            x = 0;
+            p = X.U16(0, _BE);
+            while (p < X.Sz()) {
+                t = X.I16(p, _BE);
+                p += 2;
+                if (t) break;
+                t = X.I16(p, _BE);
+                p += 2;
+                if (!t || (t & 1)) break;
+                x++
+            }
+            x >>= 2
+        }
+        bad = '';
+        sz = 0;
+        a1 = d2;
+        while (a1 < X.Sz()) {
+            a2 = a1;
+            a1 -= 14;
+            if (X.I16(a1, _BE) != 1) break
+        }
+        //smpi = a2;
+        t = X.I16(a2 - 2, _BE);
+        if (t != 8 && t != 0) a2 += 14;
+        sz = 0;
+        smp = 0;
+        while (a2 < X.Sz()) { //CheckInfo
+            t = X.I16(a2, _BE);
+            if (t != 1) break;
+            else smp++;
+            a2 += 2;
+            d2 = X.I32(a2, _BE);
+            a2 += 6;
+            t = X.I32(a2, _BE);
+            if (t > d2) d2 = t;
+            if (d2 > sz) sz = d2;
+            a2 += 6
+        }
+        if (sz > X.Sz()) bad = bad.addIfNone("!short");
+        if (a2 >= X.Sz()) {
+            bad = bad.addIfNone("!badsmpinfo");
+            return true
+        }
+        sz += 0xFE;
+        return true
+    }
+    if (X.isDeepScan() && isDaveLoweNew()) {
+        sName = "Dave 'Uncle Tom' Lowe's New module (.DLN)";
+        bDetected = 1;
+        sVersion = "f." + fmt;
+        if (bad != "") sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, "×");
+            sOption("smp:" + smp + " sz:" + outSz(sz));
+        }
+    }
+    return audioModule.finish();
+}

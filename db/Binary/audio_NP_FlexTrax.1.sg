@@ -1,0 +1,41 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Ports/LibXmp/Loaders/Mod_Load.cs
+
+meta("audio", "FlexTrax extended MOD module (.FLX)");
+
+function detect() {
+    if (X.Sz() < 2112) return;
+    var id = X.SA(1080, 4), channels;
+    if (id == "M.K." || id == "M!K!") channels = 4;
+    else if (/^[1-8]CHN$/.test(id)) channels = Number(id.charAt(0));
+    else return;
+
+    var orders = X.U8(950);
+    if (!orders || orders > 128) return;
+    var samples = 0;
+    for (var p = 20; p < 950; p += 30) {
+        if (X.U8(p + 24) > 15 || X.U8(p + 25) > 64) return;
+        samples += 2 * X.U16(p + 22, _BE);
+    }
+    var patterns = 0;
+    for (var i = 0; i < 128; i++) {
+        var index = X.U8(952 + i);
+        if (index < 128) patterns = Math.max(patterns, index + 1);
+        else if (i < orders) return;
+    }
+    // FLEX must start immediately after the final sample, never inside PCM.
+    var extension = 1084 + 256 * patterns * channels + samples;
+    if (extension + 4 > X.Sz() || !X.c("'FLEX'", extension)) return;
+    bDetected = true;
+    if (X.isVerbose()) {
+        // Some Falcon titles use embedded NULs for spacing.
+        var title = "";
+        for (var j = 0; j < 20; j++) {
+            var code = X.U8(j);
+            title += code >= 32 && code < 127 ? String.fromCharCode(code) : " ";
+        }
+        sOptionT(title.replace(/\s+/g, " "), "title: ");
+        sOption("ch:" + channels + " orders:" + orders + " patterns:" + patterns);
+    }
+    return result();
+}

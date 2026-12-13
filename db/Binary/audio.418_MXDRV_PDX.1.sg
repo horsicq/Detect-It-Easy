@@ -1,0 +1,61 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KONAMI_MXDRV_PCM
+
+meta("audio", "");
+
+function detect() {
+    if (!X.isHeuristicScan() || audioModule.isCertificate()) return false;
+    var sz = -1,
+        en, nonzeroaddr, sus, bad, i = 0,
+        sname;
+    var sversion;
+
+    function isMXDRVPDX() {
+        // the format is very very very basic so FPs happen
+        //and it's not possible to test more
+        //the first bytes until the first sample starts are a table of addresses and sizes of the samples
+        // (if the address is 0 just skip it),
+        // then the samples go. That's all.
+        // the table can be tons of bytes long, much longer than the max reasonable 800h
+        if (X.Sz() < 0x300 || X.Sz() > 0x4000 + 0xFFFFFF) return false;
+        sz = en = 0;
+        var oldendp = nonzeroaddr = -1,
+            smpst = 0xFFFFFFFF,
+            ptrs = [];
+        sus = 0;
+        bad = '';
+        for (i = 0; i * 8 < (smpst == 0xFFFFFFFF ? 0x300 : Math.min(smpst, X.Sz())); i++) {
+            var p = X.U32(i * 8, _BE),
+                s = X.U32(i * 8 + 4, _BE);
+            if (!p) continue;
+            //if(p < i*8) _l2r('pdx',p,i+'*8 is higher?!');
+            if (p < i * 8 || s > 0xFFFFF) return false;
+            if (nonzeroaddr < 0) nonzeroaddr = i;
+            if (smpst > p && p >= 0x300) smpst = p;
+            oldendp = p + s;
+            ptrs.push([p, s]);
+            en++;
+            if (p + s > sz) sz = p + s
+        }
+        if (!en || findGaps(ptrs, 2).length > 4) return false;
+        ptrs = ptrs.sort(function (a, b) {
+            if (a[0] != b[0]) return a[0] - b[0];
+            else return a[1] - b[1]
+        });
+        //if(ptrs[0][0] % 8 || !isWithin(ptrs[0][0],0x300,0x4000)) _l2r('pdx',i*8,'!smpst='+Hex(ptrs[0][0]));
+        if (ptrs[0][0] % 8 || !isWithin(ptrs[0][0], 0x300, 0x4000)) return false;
+
+        //_l2r('pdx',sz,outArray(findGaps(ptrs,2),16))
+        return true
+    }
+    if (isMXDRVPDX()) {
+        sname = "Konami's MXDRV external PCM resource (.PDX)";
+        sversion = '';
+        if (sz > X.Sz() && !X.isVerbose()) bad += '!short';
+        if (bad.length) sversion = sversion.appendS('malformed' + bad + (sus ? 'sus' + sus : ''), '/');
+        _setResult("~audio", sname, sversion,
+            X.isVerbose() ? 'entries:' + en + ' sz:' + outSz(sz) : '')
+    }
+    return result();
+}

@@ -1,0 +1,23 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/FcmPackerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "FC-M Packer module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 34 || !X.c("'FC-M'")) return "";
+    var limit = Math.min(4096, X.Sz());
+    var instruments = X.fStr(4, limit - 4, "INST");
+    if (instruments < 0 || instruments + 252 > limit) return "";
+    var bytes = npSamples(instruments + 4, 31, 8);
+    var length = X.fStr(instruments + 252, limit - instruments - 252, "LONG");
+    if (bytes < 0 || length < 0 || length + 6 > limit) return "";
+    var orders = X.U8(length + 4);
+    var sequence = X.fStr(length + 6, limit - length - 6, "PATT");
+    if (sequence < 0) return "";
+    var patterns = npPatterns(sequence + 4, orders, 128);
+    if (!patterns) return "";
+    var title = X.fStr(4, instruments - 4, "NAME");
+    return npInfo(title >= 0 && title + 24 <= instruments ? title + 4 : -1, orders, patterns, bytes);
+}

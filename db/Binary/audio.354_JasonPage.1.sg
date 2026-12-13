@@ -1,0 +1,97 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: JASONPAGE
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var fmt, t = 0,
+        d0, a1, smpsz, smp, x = 0;
+    var sz = -1,
+        t0, i = 0,
+        t1, a0, slen, sname;
+
+    function isJP() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/JasonPage/src/Jason%20Page_v5.s
+        fmt = 0;
+        if (X.c("0002") && !(X.U8(3) & 1))
+            for (;;) {
+                t = X.I16(4, _BE);
+                if (t & 1) break;
+                if (X.I16(t) & 1) break;
+                d0 = X.I16(0x30, _BE);
+                if (d0 > X.Sz()) break;
+                for (a1 = 2; a1 <= 0x2E; a1 += 2) {
+                    t = X.U16(a1, _BE);
+                    if (!t || (t & 1) || t > X.Sz() || d0 <= t) break;
+                }
+                if (a1 < 0x30) break;
+                if ((X.U16(t, _BE) & 0xF00) == 0xF00) fmt = 2;
+                else fmt = 1;
+                break
+            }
+        if (!fmt)
+            if (X.I16(0, _BE) || X.I16(0x80, _BE) || !X.c("00000CBE", 0x84) ||
+                !X.c("000308BE", 0xCB6) || !X.c("000309BE", 0xCBA)) return false;
+            else fmt = 3;
+        smpsz = smp = 0;
+        x = 1;
+        if (fmt == 3) {
+            sz = X.U32(0x8BA, _BE) + 2;
+            if (sz < 0x8BC || sz > X.Sz()) return false;
+            t0 = X.U32(0, _BE);
+            for (i = 4; i < 0x80; i += 4) {
+                t1 = X.U32(i, _BE);
+                t = t1 - t0;
+                if (t < 0) return false;
+                smpsz += t;
+                if (t) smp++;
+                t0 = t1
+            }
+            smpsz += 0x80;
+            if (sz == 7382 && smpsz == 19290) x = 16 /*realms ingame*/ ;
+            else {
+                x = 0;
+                a1 = 0x6BE;
+                do {
+                    d0 = X.U32(a1, _BE);
+                    a1 += 4;
+                    if (X.U16(d0, _BE) == 0xFF00) break;
+                    x++
+                } while (a1 < sz)
+            }
+        } else {
+            sz = X.U16(0x30, _BE);
+            a0 = X.U16(0xC, _BE) + 2;
+            a1 = X.U16(0x1C, _BE);
+            x = (a1 - a0) >> 1;
+            for (i = X.U16(2, _BE); i < sz - 4; i += 4) {
+                slen = X.U32(i, _BE);
+                smpsz += slen;
+                if (slen) smp++
+            }
+        }
+        return true;
+    }
+    if (isJP()) {
+        switch (fmt) {
+            case 1:
+                sname = "Jason Page's module (.JP)";
+                break;
+            case 2:
+                sname = "Jason Page's module (.JPN)";
+                break;
+            case 3:
+                sname = "Jason Page's old module (.JP)";
+        }
+        sName = "Jason Page's " + sname;
+        sVersion = "f." + fmt;
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            sOption("smp:" + smp + " smp.sz:" + smpsz + " song sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

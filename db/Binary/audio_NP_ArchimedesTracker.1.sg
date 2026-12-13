@@ -1,0 +1,47 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Ports/LibXmp/Loaders/Arch_Load.cs
+
+meta("audio", "Archimedes Tracker module (.MUSX,.ARCH)");
+
+function detect() {
+    if (!X.c("'MUSX'") || X.Sz() < 48) return;
+    var end = X.U32(4, _LE) + 8;
+    if (end > X.Sz()) return;
+    var p = 8, channels = 0, patterns = 0, orders = 0, sequenceSize = 0;
+    var patternChunks = 0, title = "", author = "";
+    for (var i = 0; i < 256 && p + 8 <= end; i++) {
+        var id = X.SA(p, 4), size = X.U32(p + 4, _LE);
+        p += 8;
+        if (p + size > end) return;
+        if (id == "MVOX") {
+            if (channels || size < 4) return;
+            channels = X.U32(p, _LE);
+            if (!channels || channels > 8) return;
+        } else if (id == "PNUM") {
+            if (patterns || size < 4) return;
+            patterns = X.U32(p, _LE);
+            if (!patterns || patterns > 64) return;
+        } else if (id == "MLEN" && size >= 4) {
+            orders = X.U32(p, _LE);
+        } else if (id == "SEQU") {
+            sequenceSize = size;
+        } else if (id == "PATT" && size) {
+            patternChunks++;
+        } else if ((id == "MNAM" || id == "ANAM") && size && X.isVerbose()) {
+            var text = X.SA(p, Math.min(32, size)).split(/[\x00-\x1f]/)[0];
+            if (id == "MNAM") title = text;
+            else author = text;
+        }
+        p += size;
+    }
+    if (p != end || !channels || !patterns || patternChunks != patterns ||
+        !orders || orders > 255 || orders > sequenceSize) return;
+
+    bDetected = true;
+    if (X.isVerbose()) {
+        sOptionT(title, "title: ");
+        sOptionT(author, "author: ");
+        sOption("ch:" + channels + " orders:" + orders + " patterns:" + patterns);
+    }
+    return result();
+}

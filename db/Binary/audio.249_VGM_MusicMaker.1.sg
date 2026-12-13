@@ -1,0 +1,123 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: SHIRU_VGE
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(4)) return false;
+    var nV, ord, p = 0,
+        ptn, n, next, tobuf;
+    var x = 0,
+        c = "",
+        b, reps, shl, i = 0,
+        spd1;
+    var spd2, intlv, d1, d2, saves, lp, t = 0;
+    var auth, title = "",
+        cmt, sz = -1;
+
+    if (X.c("'VGEfmtV'") && isWithin(nV = X.U8(7) - 0x30, 1, 3)) {
+        audioModule.headerGroup = 4; // this format is similar to TFM Music Maker
+        sName = "Shiru's VGM Music Maker module (.VGE)";
+        bDetected = 1;
+        sVersion = 'v' + nV;
+        ord = -1; //TODO determine whether to unpack from 0 or 0x10, and RE v1
+        if (X.isVerbose()) {
+            p = 0;
+            ptn = 1;
+            n = next = 0;
+            tobuf = true;
+            x = [];
+            if (nV > 1)
+                for (c = X.U8(p++); n < 0x6E59D1 && p < X.Sz();) { //see description in .TFM
+                    if (tobuf && n > 0x327) tobuf = false;
+                    if (c != 0x80) {
+                        b = c;
+                        n++;
+                        c = X.U8(p++);
+                        if (tobuf) x.push(b)
+                    } else {
+                        c = X.U8(p++);
+                        if (nV == 1 && !c) {
+                            x.push(0x80);
+                            n++;
+                            c = X.U8(p++);
+                            continue
+                        }
+                        next = true;
+                        reps = shl = 0;
+                        while (next && shl < 57 && p <= X.Sz()) { //read the vari-len int
+                            next = !(c & 0x80);
+                            c &= 0x7F;
+                            reps |= Util.shlu64(c, shl);
+                            shl += 7;
+                            c = X.U8(p++)
+                        }
+                        if (!reps) {
+                            if (tobuf) x.push(0x80);
+                            n++
+                        } //special case for the RLE character
+                        else {
+                            reps--;
+                            n += reps;
+                            shl = 0;
+                            if (tobuf)
+                                for (i = 0; i < reps; i++) x.push(b)
+                        }
+                    }
+                } else p = 1;
+            p--;
+            switch (nV) {
+                // case 1: // n/a for now: the compression seems to be kinda quirky, the algo fails
+                // 	spd1 = x[0x10]; spd2 = x[0x11]; intlv = x[0x12];
+                // 	d1 = x[0x14]+(x[0x15] << 8); d2 = x[0x16]+(x[0x17] << 8); saves = x[0x18]+(x[0x19] << 8);
+                // 	ord = x[0x1B]; lp = x[0x1C];
+                // 	break;
+                case 2:
+                    spd1 = x[0x10];
+                    spd2 = x[0x11];
+                    intlv = x[0x12];
+                    d1 = x[0x14] + (x[0x15] << 8);
+                    d2 = x[0x16] + (x[0x17] << 8);
+                    saves = x[0x18] + (x[0x19] << 8);
+                    ord = x[0x1B];
+                    lp = x[0x1C];
+                    break;
+                case 3:
+                    spd1 = x[0x1A];
+                    spd2 = x[0x1B];
+                    intlv = x[0x1C];
+                    ord = x[0x25];
+                    lp = x[0x26];
+                    d1 = x[0x1F] + (x[0x20] << 8);
+                    d2 = x[0x21] + (x[0x22] << 8);
+                    saves = x[0x23] + (x[0x24] << 8);
+                    break
+            }
+            if (nV != 1) { //TODO VGE does something different here
+                if (ord > 1)
+                    for (i = 0; i < 255; i++)
+                        if ((t = x[0x227 + i]) + 1 > ptn) ptn = t + 1;
+                d1 = '20' + (d1 & 0x7F).padStart(2, '0') + '-' + (((d1 >> 7) & 0xF) + 1).padStart(2, '0') + '-' + (((d1 >> 11) &
+                    0x1F)).padStart(2, '0');
+                d2 = '20' + (d2 & 0x7F).padStart(2, '0') + '-' + (((d2 >> 7) & 0xF) + 1).padStart(2, '0') + '-' + (((d2 >> 11) &
+                    0x1F)).padStart(2, '0');
+            } else {
+                d1 = d2 = spd1 = spd2 = intlv = saves = '?';
+                lp = 0
+            }; //TODO same
+            auth = decEncoding(x.slice(0x27, 0x67), CP1251); //I've seen CP1251 and CP936 already, but yeah
+            title = decEncoding(x.slice(0x67, 0xA7), CP1251);
+            cmt = decEncoding(x.slice(0xA7, 0x227), CP1251);
+
+            sz = n == 0x6E59D1 ? p : -1;
+            sOptionT(title);
+            sOptionT(auth, 'by: ');
+            sOptionT(cmt);
+            sOption('on: ' + d1 + (d1 != d2 ? ' to ' + d2 : ''));
+            sOption('spd:' + spd1 + '/' + spd2 + ' ord:' + (lp ? lp + '-' : '') + ord + ' ptn:' + ptn +
+                ' intlv:' + intlv + ' saves:' + saves + ' sz:' + outSz(sz));
+        }
+    }
+    return audioModule.finish();
+}

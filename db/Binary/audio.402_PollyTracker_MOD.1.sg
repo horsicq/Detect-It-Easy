@@ -1,0 +1,122 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: EEBEN_POLLYTRACKER_MOD
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var p = 0,
+        sz = -1,
+        unpsz, end, lc, debug = 0,
+        t = 0;
+    var c = "",
+        b, tempo, modsz, smp, i = 0,
+        lastsmpend;
+    var notes, ic, ord, ptn, pt, info = "",
+        composer;
+
+    function isPollyTracker() {
+        //A trivial RLE compression with AE as the special command and a few glitches.
+        //Underneath that, a trivial format that also messes up the lowercase letters for no reason.
+        //Everything's space-padded, even the samples.
+        if (!X.c("AE") || X.Sz() < 121) return false;
+        p = 1;
+        sz = unpsz = -1;
+        var o = end = lc = 0;
+        var u = Array(0x10000);
+        var last = [-1, -2, -3, -4];
+
+        function rB(q) { //this exists just to check for the unpacked sequences, we actually have better checks
+            last[lc++] = X.U8(q);
+            if (lc > 3) lc = 0;
+            //PT packs sequences over 3 ch long so any we encounter in the file is cause enough to break off
+            if (last[0] === last[1] === last[2] === last[3]) {
+                end = 1;
+                return -1
+            } else return X.U8(q)
+        }
+
+        function ret(s) {
+            delete u;
+            if (debug) _log(s);
+            return false
+        }
+        while (!end && o < (X.isDeepScan() ? 65536 : 0x100) && p < Math.min(X.isDeepScan() ? 65535 : 0x100, X.Sz())) {
+            t = rB(p++);
+            if (t == 0xAE) {
+                c = rB(p++);
+                if (c < 0) return ret("PTFault: bad count");
+                if (!c) {
+                    end = true;
+                    break
+                } else if (c === 1) {
+                    u[o++] = 0xAE;
+                    continue
+                }
+                b = rB(p++);
+                if (b < 0) return ret("PTFault: bad byte");
+                for (; c; c--) u[o++] = b
+            } else u[o++] = t
+        }
+        if ((tempo = u[0x1FC1]) < 0x10) return ret("PTFault: tempo < 10h");
+        if (u[0x1F80] || u[0x1F90]) return ret('PTFault: nonzero smp#0');
+        if (o % 0x100) //fixing what seems like the packer's glitch. The lil bud always picks up some extra bytes
+            while (o % 0x100 && u[o - 1] === 0x20) o--;
+        if (o % 0x100 || (X.isDeepScan() && o < 8192) || o > 65535 || p > 65535)
+            return ret('PTFault: bad range! o=' + Hex(o) + ' p=' + Hex(p));
+        if ((modsz = ((u[0x1FC3] + 0x10) << 8)) != o)
+            return ret('PTFault: allsmpsz mismatch: ' + Hex(modsz) + ' != ' + Hex(o));
+        var msmp = [4, 12];
+        smp = 0;
+        for (i = 0x1F81; i < 0x1F90; i++) { // find max sample, count samples included
+            if (u[i] >= 0x10) smp++;
+            if (u[i] > msmp[0]) {
+                msmp[0] = u[i];
+                msmp[1] = u[i + 0x10]
+            }
+        }
+        if ((lastsmpend = ((msmp[0] + 0x10) << 8) + (msmp[1] << 8)) != o)
+            return ret('PTFault: last smp end ' + Hex(lastsmpend) + ' != ' + Hex(o));
+        notes = ic = 0;
+        for (i = 0; i < Math.min(0x1F00, o); i++) //test all the patterns, it's still fast
+            //Notes aren't allowed to have smp#0 or note#0 but be a non-zero byte.
+            //But PT v1.2 is glitchy, and earlier versions clearly allowed smp#0, so it does sometimes happen.
+            if (u[i] && u[i] != 0xF0) {
+                notes++;
+                if ((u[i] & 0xF0) == u[i]) ic++
+            }
+        if (X.isDeepScan())
+            for (i = 0x2000; i < o; i++) //test all the samples
+                if (u[i] > 0x3F) return ret('PTFault: bad sample @' + Hex(i));
+        unpsz = o;
+        sz = p;
+        ord = ptn = 0;
+        for (i = 0x1F00; i < 0x1F80; i++) {
+            if (!u[i]) break;
+            ord++;
+            if ((pt = u[i] - 0xDF) > ptn) ptn = pt
+        }
+        if (ic > ptn << 2) return ret('PTFault: ' + ic + ' bad notes');
+        // Let's adapt the text info too.
+        for (i = 0x1FA0; i < 0x1FC0; i++) {
+            if (u[i] && u[i] < 0x1A) u[i] += 0x60
+        }
+        info = decEncoding(u.slice(0x1FA0, 0x1FB0), CPAmiga);
+        composer = decEncoding(u.slice(0x1FB0, 0x1FC0), CPAmiga);
+        delete u;
+
+        return true;
+    }
+    if (isPollyTracker()) {
+        sName = "Aleksi Eeben's Polly Tracker module (.MOD)";
+        bDetected = 1;
+        if (X.isVerbose() && X.isDeepScan()) {
+            sOptionT(info);
+            sOptionT(composer, 'by:');
+            sOption('tempo:' + Hex(tempo) + ' ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' notes:' + notes + ' unpsz:' +
+                unpsz + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

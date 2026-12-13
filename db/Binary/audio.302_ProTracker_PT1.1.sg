@@ -1,0 +1,60 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: GOLDENDISK_PROTRACKER_PT1_CO
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var tempo, ptntp, numofpos, loop, j = 0,
+        j1, i = 0;
+    var sp, op, len, ord;
+
+    function isProTracker1_c() {
+        //ref https://bitbucket.org/zxtune/zxtune/src/develop/src/formats/chiptune/aym/protracker1.cpp
+        // & https://ay.strangled.net/Ay_Emul30.src.7z/Formats.pas -> FoundPT1
+        if (X.Sz() < 0x66) return;
+        tempo = X.U8(0);
+        if (!isWithin(tempo, 2, 15)) return; //delay
+        ptntp = X.U16(0x43);
+        if (ptntp >= X.Sz()) return; //patterns table pointer
+        numofpos = X.U8(1); // if(len == 0) return; //numofpositions, can be corrupted?
+        loop = X.U8(2);
+        j = 0;
+        j1 = 65535;
+        for (i = 0; i < 0x10; i++) { //samples pointers
+            sp = X.U16(3 + i * 2);
+            if (sp > X.Sz()) return;
+            if (j < sp) j = sp;
+            op = X.U16(0x23 + i * 2);
+            if (op > X.Sz()) return;
+            if (op && j1 > op) j1 = op
+        }
+        if ((j1 < 0x67) || (j < 0x67) || (j > 65534) || (j > X.Sz()) ||
+            (j + X.U8(j) * 3 + 2 != j1)) return;
+        for (i = j = 0; i < 0x10; i++) { //ornaments pointers
+            op = X.U16(0x23 + i * 2, _LE);
+            if (op > X.Sz()) return;
+            if (j < op) j = op
+        }
+        if (j < 0x67) return;
+        len = j + 0x40;
+        if (len > 0x10000 || len > X.Sz() + 1) return;
+        j = 0x63;
+        while (j <= ptntp && X.U8(j) < 0xFF) j++;
+        if (j + 1 != ptntp) return;
+        ord = j - 0x63;
+        if (loop > ord) return;
+        return true
+    }
+    if (isProTracker1_c()) {
+        sName = "Golden Disk ProTracker module (.PT1)";
+        sVersion = "v1.x/compiled";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(X.SA(0x45, 0x1E)); //musicname
+            sOption("tempo:" + tempo + " ord:" + ord + " len:" + len)
+        }
+    }
+    return audioModule.finish();
+}

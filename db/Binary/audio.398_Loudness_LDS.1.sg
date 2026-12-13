@@ -1,0 +1,60 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: LOUDNESS_SOUNDSYSTEM_LDS
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var mode, tempo, ptnsz, i = 0,
+        regbd, ins, p = 0;
+    var ord, mp, ptnp, j = 0,
+        pt, digisnd, sz = -1;
+    var ptn;
+
+    function isLDS() {
+        //ref https://github.com/adplug/adplug/blob/master/src/lds.cpp
+        if (X.Sz() < 136) return false;
+        if ((mode = X.U8(0)) > 2) return false;
+        if (X.U8(1) > 0x1F && X.U8(1) != 0xD0) return false; //speed, byte1
+        if (X.U8(2) < 0x42 || X.U8(2) > 0x43) return false; //speed, byte2
+        if ((tempo = X.U8(3)) < 3 || tempo > 0x1F || ((ptnsz = X.U8(4)) & 0x87)) return false;
+        for (i = 5; i < 14; i++)
+            if (X.U8(i) > 4) return false;
+        if ((regbd = X.U8(0xE)) > 2) return false;
+        if (!(ins = X.U16(0xF)) || ins > 0x3F) return false;
+        for (p = 0x11; p < 0x11 + 0x2E * ins; p += 0x2E) {
+            if (X.U8(p + 4) > 3 && X.U8(p + 4) != 0xE1 || X.U8(p + 9) > 4) return false;
+            if (X.U8(p + 0xA) > 0x7F || (X.U8(p + 0xC) & 0xC0)) return false;
+            if (!isWithin(X.I8(p + 0x15), -0x30, 0x30) || !isWithin(X.I8(p + 0x17), -0x30, 0x30)) return false;
+            if (!isWithin(X.I8(p + 0x1B), -0x30, 0x30) || !isWithin(X.I8(p + 0x20), -0x30, 0x30)) return false;
+            if ((X.U8(p + 0x24) > 0x30) || X.U8(p + 0x25) > 1 || !isWithin(X.I8(p + 0x27), -4, 0)) return false;
+            if (isInside(X.U8(p + 0x2B), 0x30, 0xE8) || X.U16(p + 0x2C)) return false;
+        }
+        ord = X.U16(p);
+        if (!ord || ord > 0x60) return false;
+        p += 2;
+        mp = -1;
+        ptnp = p + ord * 9 * 3 + 2;
+        for (i = 0; i < ord; i++)
+            for (j = 0; j < 9; j++) {
+                pt = X.U16(p);
+                if (pt % 2 || pt + ptnp > X.Sz() || pt > 0x4000) return false;
+                if (mp < pt) mp = pt;
+                p += 3;
+            }
+        digisnd = X.U16(p);
+        p += 2;
+        sz = ptnp + digisnd; //digital sounds value seems to point just beyond the patterns!
+        if (X.Sz() < sz) return false;
+        ptn = Util.divu64(digisnd, 2);
+        return true
+    }
+    if (isLDS()) {
+        sName = "Loudness Sound System Ad Lib module (.LDS)";
+        bDetected = 1;
+        if (X.isVerbose()) sOption('ch:9 mode:' + mode + ' spd:' + X.U16(1) + ' tempo:' + tempo +
+            ' ord:' + ord + ' ptn:' + ptn + ' ins:' + ins + ' sz:' + outSz(sz))
+    }
+    return audioModule.finish();
+}

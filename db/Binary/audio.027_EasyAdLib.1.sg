@@ -1,0 +1,101 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: THEBRAIN_EASYADLIB_MBF
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var sV, p = 0,
+        bad, title = "",
+        author, f, spd;
+    var fl, ins, i = 0,
+        trk, trkend, q, t = 0;
+    var evnote, evdly, evvol, evins;
+
+    if (/BMF1\.[012]/.test(X.SA(0, 6)) && X.Sz() > 8 && X.fSig(6, 42, "00") > 6) {
+        audioModule.headerGroup = 1;
+        //ref https://github.com/adplug/adplug/blob/master/src/bmf.cpp
+        sName = "The Brain's Easy Adlib module (.BMF)";
+        sV = X.SA(5, 1);
+        sVersion = "v1." + sV;
+        bDetected = 1;
+        if (X.isVerbose() && sV > '0') {
+            p = 6;
+            bad = title = author = "";
+            f = X.fSig(p, -1, "00");
+            title = X.SA(p, f - p);
+            p += title.length + 1; //read title
+            f = X.fSig(p, -1, "00");
+            if (f > 0) {
+                author = X.SA(p, f - p);
+                p += author.length + 1; //read author
+                spd = X.U8(p++);
+                if (X.isDeepScan()) {
+                    fl = X.U32(p);
+                    p += 4;
+                    ins = 0;
+                    for (i = 0; i < 32; i++) {
+                        if (fl & 1) {
+                            p += 24;
+                            if (p > X.Sz()) bad = bad.addIfNone('!short')
+                        }
+                        fl >>= 1;
+                        ins++
+                    }
+                    fl = X.U32(p);
+                    p += 4;
+                    const last = 1023;
+                    trk = 0;
+                    trkend = false;
+                    for (i = 0; i < 32; i++) {
+                        if (fl & 1) {
+                            trk++;
+                            trkend = false;
+                            for (q = 0; p < X.Sz() && !trkend && q <= last; q < last && q++) {
+                                t = X.U8(p++);
+                                switch (t) {
+                                    case 0xFE:
+                                        trkend = true;
+                                        break; //end of reader
+                                    case 0xFC:
+                                    case 0x7D:
+                                        break; //set marker, loop to marker
+                                    default:
+                                        evnote = t & 0x7F;
+                                        if (!(t & 0x80)) break;
+                                        t = X.U8(p);
+                                        if (t & 0x80) {
+                                            evdly = t & 0x3F;
+                                            p++;
+                                            if (!(t & 0x40)) break;
+                                        }
+                                        t = X.U8(p++);
+                                        if (0x40 <= t) {
+                                            evvol = t + 1 - 0x40;
+                                        } else if (0x20 <= t && t <= 0x3F) {
+                                            evins = t + 1 - 0x20;
+                                        } else {
+                                            if (sV == '2')
+                                                if (1 <= t && t <= 6) p++
+                                        }
+                                }
+                            }
+                        }
+                        fl >>= 1
+                    }
+                    if (!trkend) {
+                        bad = bad.addIfNone('!short');
+                        p = -1
+                    }
+                } //if deepscan
+            } //if author is null-terminated
+            else bad = bad.addIfNone('!badtags');
+            if (bad != "") sVersion = sVersion.appendS('malformed' + bad, '/');
+            sOptionT(title);
+            sOptionT(author, 'by: ');
+            sOption('spd:' + spd + (X.isDeepScan() ? ' trk:' + trk + ' ins:' + ins + ' sz:' + outSz(p) : ''));
+        }
+    }
+    return audioModule.finish();
+}

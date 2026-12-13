@@ -1,0 +1,108 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: DSMI_AMF
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var p = 0,
+        smp, ord, trk, ch, tmp0, spd0;
+    var i = 0,
+        ssz, smps, rsmp, t = 0,
+        trkc, sz = -1;
+
+    function isDSMIAMF() {
+        // ref https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_amf.cpp
+        if (!X.c("'AMF'")) return false;
+        var v = X.U8(3);
+        if (v != 1 && !isWithin(v, 8, 0xE)) return false;
+        if (v < 9) p = 4;
+        else p = 0x24;
+        smp = X.U8(p);
+        ord = X.U8(p + 1);
+        trk = X.U16(p + 2);
+        ch = v >= 9 ? X.U8(p + 4) : 16;
+        if (!smp || !ord || !trk) return false;
+        if (v >= 9) p += 5;
+        else p += 4;
+        if (v < 12 && !isWithin(ch, 1, 16)) return false;
+        if (!isWithin(ch, 1, 32)) return false;
+        var rc = v >= 11 ? (v >= 12 ? 32 : 16) : v >= 9 ? 16 : 0;
+        p += rc;
+        if (v >= 13) {
+            tmp0 = X.U8(p++);
+            if (tmp0 < 32) tmp0 = 125;
+            spd0 = X.U8(p++)
+        } else {
+            tmp0 = 125;
+            spd0 = 6
+        }
+        var ptnsz = 0,
+            psz = [],
+            trkp = p;
+        if (v >= 14) trkp += 2;
+        for (i = 0; i < ord; i++) {
+            if (v >= 14) {
+                psz[ord] = X.U16(p);
+                ptnsz += X.U16(p);
+                p += 2
+            }
+            p += ch * 2
+        }
+        var truncshd = false;
+        if (v == 10) {
+            var s = p;
+            for (i = 0; i < smp; i++) {
+                if (s + 65 < X.Sz())
+                    if (X.U8(s) > 1 || X.U32(s + 46) > smp || (ssz = X.U32(s + 50)) > 0x100000 ||
+                        X.U8(s + 56) > 0x40 || X.U32(s + 57) > ssz || X.U32(s + 61) > ssz) {
+                        truncshd = true;
+                        break
+                    } else s += 65;
+            }
+        }
+        smps = [];
+        var smpsz = 0;
+        rsmp = 0;
+        for (i = 0; i < smp; i++) {
+            t = X.SC(p + 1, 0x20, 'CP437').trim();
+            if (t.length) smps.push(t);
+            if (v < 10) {
+                smpsz += (t = X.U16(p + 50));
+                if (t) rsmp++;
+                p += 59
+            } else {
+                smpsz += (t = X.U32(p + 50));
+                if (t) rsmp++;
+                p += (truncshd ? 59 : 65)
+            }
+        }
+        trkc = 0;
+        for (i = 0; i < trk; i++) {
+            t = X.U16(p);
+            p += 2;
+            if (t > trkc) trkc = t
+        }
+        for (i = 0; i < trkc; i++) {
+            t = X.U16(p);
+            p += 3;
+            if (t) p += t * 3 + (v == 1 ? 3 : 0)
+        }
+        sz = p + smpsz;
+        return true
+    }
+    if (isDSMIAMF()) {
+        sName = "Digital Sound and Music Interface Advanced Music Format module (.AMF)";
+        sVersion = "v" + X.U8(3);
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(X.SC(4, 32, 'CP437'));
+            sOption(addEllipsis(smps.join(' '), 0xA0), 'smp/msg:"', '"');
+            sOption('ch:' + ch + ' spd0:' + spd0 + ' tmp0:' + tmp0 + ' ord:' + ord + ' trk:' + (trkc != trk ? trkc + '/' : '') +
+                trk +
+                ' smp:' + (rsmp == smp ? '' : rsmp + '/') + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

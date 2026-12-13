@@ -1,0 +1,32 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/PygmyPackerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "Pygmy Packer module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 0x636 || !X.c("00780071", 0x2a0) || !X.c("0358032802FA02D0", 0x25c)) return "";
+    var previous = 0;
+    var bytes = 0;
+    for (var p = 0; p < 496; p += 16) {
+        var address = X.U32(p, _BE);
+        var size = 2 * X.U16(p + 4, _BE);
+        if (!address || address < previous || X.U8(p + 12) > 15 || X.U8(p + 13) > 64) return "";
+        if (size) {
+            var loop = X.U32(p + 6, _BE);
+            if (loop < address || loop - address + 2 * X.U16(p + 10, _BE) > size) return "";
+        }
+        previous = address;
+        bytes += size;
+    }
+    if (bytes != X.U32(496, _BE) || previous == X.U32(0, _BE)) return "";
+    // Count complete patterns. The address span can include the 128-byte order table.
+    var span = X.U32(0, _BE) - X.U32(0x59c, _BE);
+    var patterns = Math.floor(span / 1024);
+    var table = 0x636 + patterns * 1024 + bytes;
+    if (span % 2 || patterns < 1 || patterns > 64 || table + 128 > X.Sz()) return "";
+    var orders = 0;
+    while (orders < 128 && X.U8(table + orders) != 255) orders++;
+    return npInfo(-1, orders, patterns, bytes);
+}

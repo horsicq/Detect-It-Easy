@@ -1,0 +1,122 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for Hively variants.
+function readAudioHively() {
+    var fmt, bad, trk0saved, spd, ord, lp, chn;
+    var trl, trk, ins, sub, sz = -1,
+        i = 0,
+        j = 0;
+    var title = "",
+        n, p = 0,
+        c = "",
+        hp, note;
+
+    function isAHX() {
+        //ref http://lclevy.free.fr/exotica/ahx/ahxformat.txt
+        // & https://github.com/pete-gordon/hivelytracker/blob/master/Replayer_Windows/hvl_replay.c
+        if (X.Sz() < 30) return false;
+        if (X.c("'THX'") && X.U8(3) < 0x10) fmt = "ahx";
+        else if (X.c("'HVL'") && X.U8(3) < 0x10) fmt = "hvl";
+        else return false;
+        bad = 0;
+        var b6 = X.U8(6);
+        trk0saved = b6 >> 7;
+        switch ((b6 >> 4) & 7) {
+            case 0:
+                spd = "50Hz";
+                break;
+            case 1:
+                spd = "100Hz";
+                break;
+            case 2:
+                spd = "150Hz";
+                break;
+            case 3:
+                spd = "200Hz";
+                break;
+            default:
+                bad++;
+                spd = "?Hz"
+        }
+        ord = X.U16(6, _BE) & 0xFFF;
+        if (ord > 999) bad++;
+        if (!ord || ord > 1024) bad++;
+        if (fmt === "ahx") {
+            lp = X.U16(8, _BE);
+            if (lp >= ord) bad++;
+        } else chn = (X.U8(8) >> 2) + 4;
+        if (bad > 1) return false;
+        trl = X.U8(10);
+        if (!trl || trl > 64) return false;
+        trk = X.U8(11);
+        ins = X.U8(12);
+        if (ins > 63) return false;
+        sub = X.U8(13);
+        if (fmt === "ahx") {
+            sz = 14 + sub * 2 + ord * 8 + trk * trl * 3;
+            if (!trk0saved) sz += trl * 3
+            for (i = 0; i < ins; i++) {
+                var spls = X.U8(sz + 21);
+                sz += 22 + spls * 4;
+            }
+        } else {
+            sz = 16 + sub * 2 + ord * chn * 2;
+            if (trk0saved) i = 1;
+            else i = 0;
+            for (; i <= trk; i++)
+                for (j = 0; j < trl; j++) {
+                    if (X.U8(sz) == 0x3F) {
+                        sz++;
+                        continue
+                    }
+                    sz += 5;
+                }
+            for (i = 0; i < ins; i++) {
+                var spls = X.U8(sz + 21);
+                sz += 22 + spls * 5;
+            }
+        }
+        title = "";
+        for (i = 0; i <= ins; i++) {
+            var r = sz;
+            while (X.U8(sz) && sz < X.Sz()) sz++;
+            if (!i) title = X.SA(r, sz - r);
+            sz++
+        }
+        if (sz > X.Sz()) bad++;
+        return true
+    }
+    if (isAHX()) {
+        if (fmt === "ahx") {
+            sName = "Dexter & Pink/Abyss' Highest eXperience module (.AHX)"; //fmt[ABYSS_HIGHESTEXPERIENCE]
+            if (!X.U8(3)) sVersion = "v1.00~1.27";
+            else sVersion = "v2.0+";
+        } else
+            sName = "IRIS & Up Rough's Hively Tracker module (.HVL)"; //fmt[IRIS_HIVELYTRACKER]
+        bDetected = 1;
+        if (bad) sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            if (title != "") sOption(title);
+            if (sub) sOption(sub, "×");
+            n = 0;
+            p = 14 + sub * 2 + ord * 8;
+            c = trk * trl;
+            if (!trk0saved) c += trl;
+            hp = false;
+            for (i = 0; i < c; i++) {
+                note = X.U8(p + i * 3) >> 2;
+                if (note) n++;
+                if (note > 60)
+                    if (fmt == "ahx") hp = true;
+            }
+            if (hp) sVersion += "/hi-pitch!"
+            if (fmt === "ahx")
+                sOption("spd:" + spd + " ord:" + ord + " lp:" + lp + " trk:" + trk + " ins:" + ins + " notes:" + n + " sz:" +
+                    outSz(sz))
+            else
+                sOption("ch:" + chn + " spd:" + spd + " ord:" + ord + " trk:" + trk + " ins:" + ins + " notes:" + n + " sz:" +
+                    outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,159 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: CANNONDUNN_SPECIALFXST_DODA
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var sz = -1,
+        d0, x = 0,
+        t = 0,
+        bad;
+
+    function isSpecialFXST() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/SpecialFX_ST/src/Special%20FX%20ST_v3.asm
+        if (X.Sz() < 2300) return;
+        if (!X.c("00000000") && !X.c("0101") && !X.c("00000101") && !X.c("6000")) return;
+        var a0 = 0,
+            a1 = 140,
+            a2 = X.Sz() - 4;
+        while (a0 < X.Sz()) {
+            if (X.c("00090800", a0)) break;
+            a0 += 2;
+            if (a1 == a0) return
+        }
+        if (!X.c("01120900", a0 + 74) && !X.c("02240A00", a0 + 74 * 2) && !X.c("00090800", a0 + 74 * 3) &&
+            !X.c("01120900", a0 + 74 * 4) && !X.c("02240A00", a0 + 74 * 5)) return;
+        a0 = a1 + 1860;
+        while (a0 < X.Sz()) {
+            if (X.c("0EF80E10", a0)) break;
+            a0 += 2;
+            if (a0 >= a2) return
+        }
+        //init
+        sz = -1;
+        a1 = 0;
+        var d1 = 10,
+            d7 = 0,
+            p1 = 0,
+            p2 = 0;
+        while (a1 < X.Sz()) {
+            d0 -= 2;
+            a1 += 2;
+            if (X.c("E740", a1 - 2)) break
+        } //Find1
+        x = X.U16(a1 - 12, _BE);
+        p1 = a1 - 4 + X.U16(a1 - 4, _BE);
+        while (a1 < X.Sz()) { //Find2
+            if (X.c("101A234A", a1)) {
+                a1 += d1
+            } else if (X.c("4880D040", a1)) break; //noSpec, break to OK2
+            a1 += 2
+        }
+        p2 = a1 - 2 + X.U16(a1 - 2, _BE); //useful
+        while (a1 < X.Sz()) {
+            if (X.c("08C70007", a1)) break;
+            a1 += 2
+        } //Find3
+        a2 = a1;
+        if (a1 >= X.Sz()) return false;
+        while (a2 > 0) {
+            a2 -= 2;
+            if (X.c("41FA", a2)) break
+        } //Find4
+        while (a1 < X.Sz()) //Find5
+            if (X.c("41F9", a1)) {
+                a2 = X.U16(a1 + 2, _BE);
+                break
+            }
+        else {
+            t = X.c("41FA", a1);
+            a1 += 2;
+            if (t) {
+                a2 = a1 + X.U16(a1, _BE);
+                break
+            }
+        }
+        while (a1 < X.Sz()) {
+            if (X.c("08870002", a1)) break;
+            a1 += 2
+        } //Find6
+        a2 = a1 + 6; //OK6
+        if (X.c("41F9", a2 - 2)) {
+            a2 = X.U16(a2, _BE);
+            d7 = a2
+        } else a2 += X.U16(a2, _BE);
+        while (a1 < X.Sz()) {
+            if (X.c("08C70002", a1)) break;
+            a1 += 2
+        } //Find7
+        a1 += d1;
+        a2 = a1;
+        if (X.c("41F9", a2 - 2)) a2 = X.U16(a2, _BE);
+        else a2 += X.U16(a2, _BE);
+        while (a1 < X.Sz()) {
+            t = X.c("41FA", a1);
+            a1 += 2;
+            if (t) break
+        } //Find8
+        a2 = a1 + X.U16(a1, _BE);
+        var skip = 0;
+        bad = '';
+        while (a1 < X.Sz()) {
+            if (X.c("0EF80E10", a1)) {
+                skip = 1;
+                break
+            }
+            if (X.c("7000101A", a1)) break;
+            a1 += 2
+        } //Find9
+        if (!skip) {
+            a2 = a1 - 2 + X.U16(a1 - 2, _BE);
+            while (a1 < X.Sz()) //FindA
+                if (X.c("0EF80E10", a1)) {
+                    skip = 1;
+                    break
+                }
+            else {
+                t = X.c("41FA", a1);
+                a1 += 2;
+                if (t) break
+            }
+            a2 = a1;
+            a1 += X.U16(a1, _BE);
+        }
+        if (!skip)
+            if (a1 > X.Sz()) {
+                bad = bad.addIfNone('!short');
+                skip = 2
+            }
+        if (!skip) {
+            sz = a1;
+            if (!d7) skip = 1
+        }
+        if (!skip)
+            while (a2 < X.Sz()) { //FindEnd
+                if (X.c("41FA", a2)) sz = a1 = a2 + 2 + X.U16(a2 + 2, _BE) + 14;
+                if (!X.c("110010", a2)) break;
+                else a2 += 2;
+            }
+        //EndTable skipped -> Skip2
+        if (skip != 2) {
+            d0 = p2 - p1;
+            if (d0 > 0) d0 >>= 3;
+            if (d0 > 0) x = d0
+        }
+        return true
+    }
+    if (isSpecialFXST()) {
+        sName = "M.Cannon & J.Dunn's Special FX ST module (.DODA)";
+        bDetected = 1;
+        if (bad != '') sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            if (sz != -1) sOption(outSz(sz), 'sz:')
+        }
+    }
+    return audioModule.finish();
+}

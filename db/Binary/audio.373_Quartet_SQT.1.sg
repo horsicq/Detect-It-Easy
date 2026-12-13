@@ -1,0 +1,63 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: MICRODEAL_QUARTET_SQT
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var p = 0,
+        t = 0,
+        sz = -1,
+        a3, a0, x = 0;
+
+    function isQuartetPSG() {
+        // ref the eagleplayer RE
+        if (X.Sz() < 0x400 || !X.c("49FA", 0x10)) return false;
+        for (p = 0; p < 0x10; p += 4)
+            if (!X.c("6000", p) || (t = X.I16(p + 2, _BE)) <= 0 || t % 2) return false;
+        if (!X.c("48E7FFFE 4DFA.... 51EE.... 41FA", p = 2 + X.I16(2, _BE))) return false;
+        if (!X.c("48E7FFFE 4DFA.... 4A2E.... 6700.... 70033F00 49FA", p = 6 + X.I16(6, _BE))) return false;
+        if (!X.c("48E7FFFE 4DFA.... 51EE.... 6100", p = 10 + X.I16(10, _BE))) return false;
+
+        for (p = 0x10; p < X.Sz(); p += 2)
+            if (X.c("40C2", p)) break;
+        for (; p < X.Sz(); p += 2)
+            if (X.c("41FA", p)) break;
+        p += 6;
+        sz = p + X.I16(p, _BE);
+        p += 2;
+        for (; p < X.Sz(); p += 2)
+            if (X.c("43E9", p - 2)) break;
+        sz += X.I16(p, _BE) << 1;
+        a3 = sz;
+        if (sz > X.Sz()) return false;
+        for (a0 = 0; p < X.Sz(); p += 2) {
+            if (X.c("206C0032", p)) {
+                a0 += 8;
+                p += 4
+            }
+            if (X.c("08380007", p) || X.c("08390007", p)) break
+        }
+        for (; p < sz; p += 2)
+            if (X.c("40C1", p)) break;
+        for (p += 4; p < X.Sz(); p += 2)
+            if (X.c("4CDF", p)) break;
+        for (; p < sz; p += 2)
+            if (X.I32(p, _BE) == 0x56) break;
+        for (x = 0; p < a3; p += 2)
+            if (X.I16(p, _BE) == 0x46) x++;
+        x >>= 2;
+        return true
+    }
+    if (isQuartetPSG()) {
+        sName = "Illusions/Microdeal Quartet module (SQT.)";
+        sVersion = "PSG synth";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            sOption(outSz(sz), 'sz:')
+        }
+    }
+    return audioModule.finish();
+}

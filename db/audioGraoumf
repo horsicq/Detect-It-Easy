@@ -1,0 +1,168 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for Graoumf variants.
+function readAudioGraoumf() {
+    var ord, sigv, bad, v, tracker, statln, t = 0;
+    var d, xc, c = "",
+        trk, smp, smprecs, rows;
+    var lp, smpinfosz, sszofs, smpsz, p = 0,
+        i = 0,
+        ssz;
+    var ptn, pt, nn, songsz, sz = -1,
+        pn, songhk;
+    var spd, bpm, mptn, ins, hkhd, hksz, xcc;
+    var next;
+
+    if (X.c("'GTK'") && isWithin(X.U8(3), 1, 4) && X.U16(0xC4, _BE) <= 255 && isWithin(X.U16(0xC6, _BE), 1, 256) &&
+        isWithin(X.U16(0xC8, _BE), 1, 32) && (ord = X.U16(0xCA, _BE)) <= 256 && X.U16(0xCC, _BE) <= ord ||
+        X.c("'GT2'") && (X.U8(3) > 5 && X.U32(4, _BE) == 0xE4 || X.U32(4, _BE) == 0xEC + 2 * X.U16(0xEA, _BE)) &&
+        isWithin(X.U16(0xCA, _BE), 1994, 9999)) {
+        audioModule.headerGroup = 2;
+        //GTK from http://ldesoras.free.fr/src/gt2/dev_gtk.zip / formats.txt
+        //GT2 from mod_gt2.cpp
+        //+ input from the author (http://ldesoras.free.fr)
+        bDetected = 1;
+        sigv = 0;
+        bad = '';
+        switch (X.U8(2)) {
+            case 0x4B:
+                sName = "Laurent 'Dumbo' de Soras's Graoumf Tracker module (.GTK)"; //fmt[DUMBO_GRAOUMFTRACKER]
+                sVersion = "Amiga ";
+                sigv = 1;
+                break;
+            case 0x32:
+                sName = "Laurent 'Dumbo' de Soras's Graoumf Tracker 2 module (.GT2)"; //fmt[DUMBO_GRAOUMFTRACKER2]
+                sVersion = "PC ";
+                sigv = 2;
+        }
+        v = X.U8(3);
+        sVersion += "v" + v;
+        if (sigv == 1 && v < 6) switch (v) {
+            case 1:
+                sVersion += "/GT v0.7";
+                break;
+            case 2:
+                sVersion += "/GT v0.726";
+                break;
+            case 3:
+                sVersion += "/GT v0.731";
+                break;
+                //lost in time
+        }
+        else {
+            if (v == 9) sVersion += "/GT r27"; //TODO maybe track down some other values
+        }
+        tracker = statln = '';
+        if (sigv == 1) { //m68k GTK
+            t = X.SC(4, 0x20, 'ISO8859-1').trim();
+            d = xc = "";
+            c = X.SC(0x24, 0xA0, 'ISO8859-1').trim(); //the author says he never implemented this
+            trk = X.U16(0xC8, _BE);
+            ord = X.U16(0xCA, _BE);
+            smp = 0;
+            smprecs = X.U16(0xC4, _BE);
+            rows = X.U16(0xC6, _BE);
+            lp = X.U16(0xCC, _BE);
+            smpinfosz = v <= 2 ? 0x30 : 0x40;
+            sszofs = v == 1 ? 32 : 28;
+            if (v >= 3) sszofs += 16;
+            if (v >= 2) sszofs += 4;
+            smp = smpsz = 0;
+            p = 0xCE;
+            for (i = 0; i < smprecs; i++) {
+                if (ssz = X.U32(p + sszofs, _BE)) {
+                    smpsz += ssz;
+                    smp++
+                };
+                p += smpinfosz;
+                if (ssz % 2) bad = bad.addIfNone('!oddsmpsz')
+            }
+            ptn = 0;
+            for (i = 0; i < ord; i++) {
+                if ((pt = X.U16(p, _BE)) > ptn) ptn = pt;
+                p += 2
+            }
+            ptn++;
+            nn = v == 4 ? 5 : 4;
+            songsz = 0x2CE + smprecs * smpinfosz + ptn * rows * trk * nn; //hdr, smpinfo, order, ptns
+            sz = songsz + smpsz;
+            statln = 'trk:' + trk + ' ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + (lp ? ' lp:' + lp : '') + ' sz:' + outSz(sz)
+        } else { //x86 GT2
+            t = X.SA(8, 0x20).trim();
+            d = X.U16(0xCA, _BE) + "-" + X.U8(0xC9).padStart(2, '0') + "-" + X.U8(0xC8).padStart(2, '0');
+            c = X.SA(0x28, 0xA0).trim();
+            tracker = X.SA(0xCC, 0x18);
+            pn = songhk = spd = bpm = ord = lp = mptn = ptn = ins = smp = trk = 0;
+            sz = -1;
+            xc = [];
+            if (v < 6) {
+                spd = X.U16(0xE4, _BE);
+                bpm = X.U16(0xE6, _BE)
+            }
+            while (pn < X.Sz()) {
+                hkhd = X.SA(pn, 4);
+                hksz = X.U32(pn + 4, _BE);
+                pn += 8;
+                switch (hkhd) {
+                    case 'SONG':
+                        ord = X.U16(pn, _BE);
+                        lp = X.U16(pn + 2, _BE);
+                        mptn = 0;
+                        p = pn + 4;
+                        for (i = 0; i < ord; i++, p += 2) mptn = Math.max(mptn, X.U16(p, _BE));
+                        mptn++;
+                        songhk++;
+                        break;
+                    case 'PATD':
+                    case 'PAIN':
+                    case 'PAFX':
+                    case 'PAMI':
+                        ptn++;
+                        trk = Math.max(trk, X.U16(pn + 0x16, _BE));
+                        break;
+                    case 'INST':
+                        ins++;
+                        break;
+                    case 'SAMP':
+                    case 'SAM1':
+                    case 'SAM2':
+                        smp++;
+                        break;
+                    case 'XCOM':
+                        xcc = X.U16(pn, _BE);
+                        xc = xc.push(X.SA(pn + 2, xcc).trim());
+                        break;
+                    case 'TCN2':
+                        bpm = X.U16(pn + 2, _BE) + (X.U16(pn + 4, _BE) ? '.' + X.U16(pn + 4, _BE) : '');
+                    case 'ENDC':
+                        sz = pn + hksz - 8;
+                        break
+                }
+                pn += (hksz - 8 > 0) ? hksz - 8 : 0;
+                if (sz >= 0) break; //or one could see a mod with no ENDC. gimmekuh!.gt2 (v==1)? Any modern TCN2 thing?
+                if (charStat(next = X.SA(pn, 4)).indexOf('allasc') < 0 //check for all 4ccs being ok
+                    ||
+                    next.toUpperCase() != next) break;
+            }
+            if (!songhk) bad = bad.addIfNone('!noSONG');
+            if (sz <= 0) {
+                sz = pn;
+                bad = bad.addIfNone('!noendtag')
+            }
+            if (ptn != mptn) ptn = mptn + '/' + ptn;
+            statln = statln.appendS((bpm ? 'bpm0:' + bpm + ' ' : '') + (spd ? 'spd0:' + spd + ' ' : '') + 'trk:' + trk +
+                ' ord:' + ord + (lp ? ' lp:' + lp : '') + ' ptn:' + ptn + ' ins:' + ins + ' smp:' + smp + ' sz:' + outSz(sz),
+                ' ')
+        }
+        if (X.isVerbose()) {
+            sOption(t);
+            sOption(d, 'on:');
+            sOption(tracker, 'in:');
+            sOption(c);
+            if (xc.length) sOption(addEllipsis(xc.join('\n'), 0x100, 0xA0), 'msg: "', '"');
+            sOption(statln)
+        }
+        if (bad != '') sVersion = sVersion.appendS('malformed' + bad, '/')
+    }
+    return audioModule.finish();
+}

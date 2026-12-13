@@ -1,0 +1,52 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: TURNER_JPO
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var ofs, p1, p = 0,
+        d1, t = 0,
+        d0, sz = -1;
+    var x = 0,
+        smp, smpsz;
+
+    if (X.c("2B7C.... ........ 2B7C.... ........ 2B7C.... ........ 2B7C.... ........ 303C00FF 32004EB9 ........ 4E75") &&
+        X.I32(2, _BE) >= 0x2E) {
+        audioModule.headerGroup = 2;
+        sName = "Steve Turner's module (.JPO)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/SteveTurner/src/Steve%20Turner_v4.asm
+            ofs = X.U32(2, _BE);
+            p1 = p = X.U32(0x12, _BE) - ofs + 0x2E;
+            d1 = 10;
+            while (p <= Math.min(X.Sz(), 0x100000)) {
+                t = X.U16(p, _BE);
+                if (t == 0xF0FF) break;
+                p += 2;
+                d0 = t;
+                if (d0 > d1) d1 = d0;
+            }
+            sz = X.fSig(p1 + d1, TOEOF, "FF");
+            if (sz > 0) sz++;
+            p = X.U32(0xA, _BE) - ofs + 0x2E;
+            x = 0; // e4ec~e4fe
+            while (p < X.Sz()) {
+                d0 = X.U16(p, _BE) & 0xFFF0;
+                if (d0) break;
+                p += 0x0C;
+                x++
+            }
+            if (X.c("2b7c0004449c0faa2b7c000479840fa22b7c00047ab40fa62b7c000458980fae"))
+                x = 5; // paradroid90.jpo
+            d0 = 0x14 + X.U32(0x1A, _BE) - ofs;
+            smp = (X.U32(d0, _BE) >> 2) - 1;
+            smpsz = X.U32(d0 + 4, _BE);
+            if (x > 1) sOption(x, "×");
+            sOption("smp:" + smp + " smpsz:" + Hex(smpsz) + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

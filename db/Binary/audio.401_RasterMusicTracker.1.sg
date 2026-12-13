@@ -1,0 +1,53 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: RASTER_MUSICTRACKER
+
+meta("audio", "");
+if (typeof parseAtariBinary === "undefined") includeScript("chunkparsers");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var debug = 0,
+        bin, base, p = 0,
+        ch, spd0, ticks;
+    var v;
+
+    function isRMT() {
+        function rt(p, m) {
+            if (debug > 1) _l2r('rmt', p, m);
+            return false
+        }
+        //ref http://atariki.krap.pl/index.php/RMT_%28format_pliku%29 & http://atariki.krap.pl/index.php/Rmt
+        if ((bin = parseAtariBinary(0))[0] < 0x100) return rt('!binsz');
+        base = X.U16(2);
+        p = bin[1][0][0];
+        ch = X.U8(p + 3) - 0x30;
+        if (!X.c("'RMT'", p) || ![4, 8].includes(ch)) return;
+        var trklen = X.U8(p + 4);
+        if (!trklen) trklen = 256;
+        spd0 = X.U8(p + 5);
+        if (!spd0) return;
+        ticks = X.U8(p + 6);
+        if (!ticks) return;
+        v = X.U8(p + 7);
+        var instp = p + X.U16(p + 8) - base,
+            trktlp = p + X.U16(p + 0xA) - base,
+            trkthp = p + X.U16(p + 0xC) - base,
+            trklstp = p + X.U16(p + 0xE) - base;
+        //_l2r('rmt',p,'instp='+Hex(instp)+' trktlp='+Hex(trktlp)+' trkthp='+Hex(trkthp)+' trklstp='+Hex(trklstp));
+        if (instp > X.Sz() || trktlp < instp || trkthp < trktlp || trklstp < trkthp ||
+            trktlp > X.Sz() || trkthp > X.Sz() || trklstp > X.Sz()) return;
+        //TODO extract more data
+        return true
+    }
+    if (isRMT()) {
+        sName = "Radik 'Raster' Štěrba's Raster Music Tracker module (.RMT)";
+        sVersion = 'v' + v;
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (bin[1].length > 1) sOption('metadata present'); //TODO; don't have sample files
+            sOption('ch:' + ch + ' spd0:' + spd0 + ' ticks:' + ticks + ' sz:' + outSz(bin[0]));
+        }
+    }
+    return audioModule.finish();
+}

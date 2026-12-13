@@ -1,0 +1,31 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Ports/LibXmp/Loaders/Masi16_Load.cs
+
+meta("audio", "Epic MegaGames MASI 16 module (.PSM)");
+
+function detect() {
+    // The earlier PSM layout has an inline name and four table offsets.
+    // The later layout uses FILE and MAINSONG chunks.
+    if (X.Sz() < 98 || !X.c("'PSM' FE") || (X.U8(64) & 1)) return;
+    var orders = X.U16(72, _LE), patterns = X.U16(74, _LE);
+    var instruments = X.U16(76, _LE), channels = X.U16(80, _LE);
+    if (!orders || orders > 256 || !patterns || patterns > 256 ||
+        instruments > 255 || !channels || channels > 64) return;
+    var sequence = X.U32(82, _LE), pan = X.U32(86, _LE);
+    var patternData = X.U32(90, _LE), instrumentData = X.U32(94, _LE);
+    if (sequence < 98 || sequence + orders > X.Sz() || pan < 98 || pan + 16 > X.Sz() ||
+        patternData < 98 || patternData + 4 * patterns > X.Sz() ||
+        (instruments && (instrumentData < 98 || instrumentData + 64 * instruments > X.Sz()))) return;
+
+    bDetected = true;
+    var version = X.U8(65);
+    sVersion = (version >> 4) + "." + ("0" + (version & 15)).slice(-2);
+    if (X.isVerbose()) {
+        sOptionT(X.SC(4, 59, "CP437").split(/[\x00-\x1f]/)[0], "title: ");
+        sOption("ch:" + channels + " orders:" + orders + " patterns:" + patterns +
+                " instruments:" + instruments);
+        if (X.U8(67)) sOption("speed:" + X.U8(67));
+        if (X.U8(68)) sOption("tempo:" + X.U8(68));
+    }
+    return result();
+}

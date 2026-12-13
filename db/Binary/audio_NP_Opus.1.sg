@@ -1,0 +1,87 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Agents/Players/Opus/OpusWorker.cs
+
+meta("audio", "Ogg Opus audio (.OPUS,.OGG)");
+
+// https://www.rfc-editor.org/rfc/rfc7845
+includeScript("audiocomments");
+
+function detect() {
+    if (X.Sz() < 47 || !X.c("'OggS' 00 02 0000000000000000")) return;
+    var segments = X.U8(26), p = 27 + segments;
+    if (!segments || p + 19 > X.Sz() || !X.c("'OpusHead'", p)) return;
+    // The entire identification packet must occupy one page on its own.
+    for (var i = 0; i + 1 < segments; i++) {
+        if (X.U8(27 + i) != 255) return;
+    }
+    var last = X.U8(p - 1), size = 255 * (segments - 1) + last;
+    if (last == 255 || size < 19 || p + size > X.Sz()) return;
+
+    var version = X.U8(p + 8), channels = X.U8(p + 9), mapping = X.U8(p + 18);
+    if (version >= 16 || !channels) return;
+    if (!mapping) {
+        if (channels > 2 || (version <= 1 && size != 19)) return;
+    } else {
+        if (size < 21 + channels || (mapping == 1 && channels > 8)) return;
+        var streams = X.U8(p + 19), coupled = X.U8(p + 20);
+        if (!streams || coupled > streams || streams + coupled > 255) return;
+        for (var c = 0; c < channels; c++) {
+            var index = X.U8(p + 21 + c);
+            if (index != 255 && index >= streams + coupled) return;
+        }
+    }
+
+    bDetected = true;
+    sVersion = "v" + version;
+    if (X.isVerbose()) {
+        sOption("ch:" + channels);
+        var rate = X.U32(p + 12, _LE);
+        if (rate) sOption(rate + "Hz", "input rate: ");
+        opusStreamInfo(p + size, X.U32(14, _LE), X.U16(p + 10, _LE));
+    }
+    return result();
+}
+
+// Keep tags and time scoped to the first stream, including in chained files.
+function opusStreamInfo(page, serial, preSkip) {
+    var sequence = X.U32(18, _LE), packet = [], comments = true, continued = false;
+    var segmentBudget = 16384;
+    for (var n = 0; n < 256 && page + 27 <= X.Sz(); n++) {
+        if (!X.c("'OggS' 00", page) || X.U32(page + 14, _LE) != serial) return;
+        sequence = (sequence + 1) >>> 0;
+        var flags = X.U8(page + 5);
+        if ((flags & 250) || !!(flags & 1) !== continued || X.U32(page + 18, _LE) != sequence) return;
+        var count = X.U8(page + 26), start = page + 27 + count;
+        segmentBudget -= count;
+        if (!count || start > X.Sz() || segmentBudget < 0) return;
+        var lacing = X.readBytes(page + 27, count), size = 0;
+        if (lacing.length != count) return;
+        for (var i = 0; i < count; i++) {
+            if (comments && i < count - 1 && lacing[i] < 255) return;
+            size += lacing[i];
+        }
+        if (start + size > X.Sz()) return;
+        continued = lacing[count - 1] == 255;
+        if (comments) {
+            if (!packet.length) {
+                if (size < 8 || !X.c("'OpusTags'", start)) return;
+                start += 8;
+                size -= 8;
+            }
+            if (packet.length + size > 65536) return;
+            packet = packet.concat(X.readBytes(start, size));
+            if (!continued) {
+                comments = false;
+                var fields = audioVorbisComments(packet, false);
+                for (var j = 0; j < fields.length; j++) sOption(fields[j]);
+            }
+        } else if (flags & 4) {
+            var high = X.U32(page + 10, _LE), low = X.U32(page + 6, _LE);
+            if (continued || high > 0x1FFFFF) return;
+            var samples = high * 4294967296 + low - preSkip;
+            if (samples > 0) sOption(audioDurationMs(samples / 48), "first stream length: ");
+            return;
+        }
+        page = start + size;
+    }
+}

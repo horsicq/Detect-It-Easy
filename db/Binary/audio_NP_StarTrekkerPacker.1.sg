@@ -1,0 +1,27 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/StarTrekkerPackerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "StarTrekker Packer module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 788 || !X.c("00000000 00000001 00000000 00000001", 252)) return "";
+    var orders = X.U16(268, _BE) / 4;
+    var size = X.U32(784, _BE);
+    if (!orders || orders > 128 || orders % 1 || !size || 788 + size > X.Sz()) return "";
+    var bytes = npSamples(20, 31, 8, "compressed");
+    if (bytes <= 0 || 788 + size + bytes > X.Sz()) return "";
+    var p = 788;
+    for (var i = 0; i < 64; i++) {
+        if (p >= 788 + size) return "";
+        if (X.U8(p) == 128) p++;
+        else {
+            if (p + 4 > 788 + size) return "";
+            var period = X.U16(p, _BE) & 4095;
+            if (period && (period < 113 || period > 856)) return "";
+            p += 4;
+        }
+    }
+    return npInfo(0, orders, 0, bytes);
+}

@@ -1,0 +1,88 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: MUSICLINEEDITOR
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var p = 0,
+        t = 0,
+        c = "",
+        x = 0,
+        ch, smp, ins;
+    var ptn, hkhd, hksz, v, tmp0, spd0, groove;
+    var chsz, i = 0,
+        q, z, l = 0;
+
+    if (X.c("'MLEDMODL'000000") &&
+        X.c("'VERS'", X.U32(8, _BE) + 12)) {
+        audioModule.headerGroup = 2;
+        sName = "Ch.Cyréus & J. 'Ziphoid' Carehag's Musicline Editor module (.ML)";
+        bDetected = 1;
+        p = 4; //header skipped
+        t = "";
+        c = "";
+        x = 0;
+        ch = smp = ins = ptn = 0;
+        while (p < X.Sz()) {
+            hkhd = X.SA(p, 4);
+            hksz = X.U32(p + 4, _BE);
+            //_log(hkhd+': ['+Hex(p)+'..'+Hex(p+hksz)+']')
+            if (charStat(hkhd).indexOf('allasc') < 0) break; //break off if it doesn't look like a 4cc
+            p += 8;
+            switch (hkhd) {
+                case "VERS":
+                    v = X.U16(p, _BE); //skips MODL and VERS 4cc+4sz
+                    sVersion = "v" + (v >> 8) + "." + ((v & 0xF0) >> 4) + (v & 0x0F);
+                    break;
+                case "TUNE":
+                    x++;
+                    t = t.appendS(X.SC(p, hksz, 'CP1252').trim(), '; ');
+                    tmp0 = X.U16(p + 0x20, _BE);
+                    spd0 = X.U8(p + 0x22, _BE);
+                    groove = X.U8(p + 0x23, _BE);
+                    ch = X.U8(p + 0x27);
+                    //v0.79 through v1.06 = hksz broken, v1.10+ good, no samples of 1.07~1.09 :( We'll calc
+                    //if(v <= 0x106) {
+                    chsz = 0;
+                    hksz = 0x28; //we'll recalc the chunk size instead
+                    for (i = 0; i < ch; i++) {
+                        chsz += X.U32(p + hksz, _BE);
+                        hksz += 4
+                    }
+                    hksz += chsz; //fetch chdata sizes, skip data
+                    //}
+                    break;
+                case "INFO":
+                    q = 0;
+                    while (q < hksz) {
+                        z = X.fSig(p + q, hksz - q, "00");
+                        if (z > -1) l = z - p - q;
+                        else l = hksz;
+                        c += X.SC(p + q, l, 'CP1252') + "\n";
+                        q += l + 1;
+                    }
+                    break;
+                case "PART":
+                    ptn++;
+                    break
+                case "INST":
+                    ins++;
+                    break
+                case "SMPL":
+                    smp++;
+                    p += 6;
+                    break;
+            }
+            p += hksz;
+        }
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            sOptionT(t);
+            sOptionT(addEllipsis(c, 0xA0, 0x80), 'msg: "', '"');
+            sOption('ch:' + ch + ' ptn:' + ptn + ' ins:' + ins + ' smp:' + smp + ' sz:' + outSz(p));
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,45 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: ALONECODER_CHIPTRACKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var bad, ptn, smp, tempo, ord, lp, i = 0;
+    var p = 0,
+        sz = -1,
+        ssz;
+
+    if (X.c("'CHIPv1.0'")) {
+        audioModule.headerGroup = 1;
+        //ref http://alonecoder.nedopc.com/zx/CHIP14SRC.rar / chip
+        sName = "Dmitry 'Alone Coder' Bystrov's Chip Tracker module (.CHI)";
+        bDetected = 1;
+        sVersion = "v" + X.SA(5, 1);
+        bad = '';
+        if (X.Sz() <= 0x100) bad = bad.addIfNone('!badsz');
+        ptn = smp = 0;
+        tempo = X.U8(0x28);
+        ord = X.U8(0x29) + 1;
+        lp = X.U8(0x30);
+        for (i = 0; i < ord; i++) {
+            p = X.U8(0x100 + i) + 1;
+            if (p > ptn) ptn = p;
+            if (p > 31) bad = bad.addIfNone('!badord')
+        }
+        sz = 0x200 + 0x200 * ptn;
+        for (i = 0; i < 16; i++)
+            if (ssz = X.U16(45 + i * 4)) {
+                smp++;
+                sz += ssz;
+                if (sz & 0xFF) sz += 0x100 - (sz & 0xFF)
+            }
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            sOptionT(decAnsi(8, 0x20, CPSpeccy, false, Chars0to1FSpeccy));
+            sOption('tempo:' + tempo + ' ord:' + (lp ? lp + '-' : '') + ord + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

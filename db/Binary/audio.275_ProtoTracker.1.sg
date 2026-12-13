@@ -1,0 +1,54 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KOMETBOMB_PROTOTRACKER_SONG
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    // See kometbomb/prototracker src/Song.cpp. Sizes include the eight-byte
+    // chunk header. See FileSection.cpp for the packed size.
+    if (X.Sz() < 30 || !X.c("'SONG'")) return false;
+    var end = X.U32(4, _LE);
+    if (end > X.Sz() || end < 30) return false;
+    var version = X.U8(8), pos = 9;
+    var tracks = version >= 1 ? X.U8(pos++) : 4;
+    var effects = version >= 17 ? X.U8(pos++) : 1;
+    if (!tracks) return false;
+
+    var start = pos;
+    while (pos < end && pos - start <= 4096 && X.U8(pos)) pos++;
+    if (pos - start > 4096 || pos + 3 > end) return false;
+    var title = X.SC(start, pos - start, 'CP1250');
+    pos += 3; // NUL and two length fields
+    var sequence = false, patterns = false, macros = 0;
+    while (pos < end) {
+        if (pos + 8 > end) return false;
+        var id = X.SA(pos, 4), length = X.U32(pos + 4, _LE);
+        if (length < 9 || length > end - pos) return false;
+        pos += 8;
+        length -= 8;
+        if (id === 'SEQU') {
+            if (sequence || 1 + tracks * X.U8(pos) > length) return false;
+            sequence = true;
+        } else if (id === 'PATT') {
+            if (patterns || X.U8(pos) > length - 1) return false;
+            patterns = true;
+        } else if (id === 'MACR') {
+            macros = X.U8(pos);
+        } else {
+            return false;
+        }
+        pos += length;
+    }
+    if (!sequence || !patterns) return false;
+    sName = "Tero 'kometbomb' Lindeman's ProtoTracker module (.SONG)";
+    sVersion = "v" + version;
+    bDetected = 1;
+    if (X.isVerbose()) {
+        if (title) sOption(title);
+        sOption('trk:' + tracks + (version >= 17 ? ' fx:' + effects : '') +
+            (macros ? ' mcr:' + macros : '') + ' sz:' + outSz(end));
+    }
+    return audioModule.finish();
+}

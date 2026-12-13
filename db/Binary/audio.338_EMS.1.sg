@@ -1,0 +1,53 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: PIMMEL_EDITEURMUSICALSEQUENTIEL
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var t = 0,
+        d1, d, p = 0,
+        c = "";
+
+    function isEMS() {
+        //ref UADE's EMS player disassembly: run with -d then "f d3c2"
+        if (X.Sz() <= 0x53A) return false; // fault is @d432
+        if (X.U8(0) != 1) return false;
+        if (X.U8(1) > 0x25) return false;
+        t = X.I16(2, _BE);
+        if (!t || t > 0x80) return false;
+        d1 = X.U16(4, _BE);
+        if (d1 > 0x3F) return false;
+        d = d1 & 0xFF;
+        p = 6;
+        while (p < 0x86) {
+            t = X.U8(p);
+            p++;
+            if (d < t) return false;
+        }
+        c = 0;
+        for (p = 0x13A; p < 0x53A; p += 4) { //@d40c
+            t = X.I16(p, _BE);
+            if (t < 0) return false;
+            if (t)
+                if ([
+                        0x6B0, 0x650, 0x5F4, 0x5A0, 0x54C, 0x500, 0x4B8, 0x474,
+                        0x434, 0x3F8, 0x3C0, 0x38A, 0x358, 0x328, 0x2FA, 0x2D0,
+                        0x2A6, 0x280, 0x25C, 0x23A, 0x21A, 0x1FC, 0x1E0, 0x1C5,
+                        0x1AC, 0x194, 0x17D, 0x168, 0x153, 0x140, 0x12E, 0x11D,
+                        0x10D, 0xFE, 0xF0, 0xE2, 0xD6, 0xCA, 0xBE, 0xB4,
+                        0xAA, 0xA0, 0x97, 0x8F, 0x97, 0x7F, 0x78, 0x71
+                    ].indexOf(t) < 0)
+                    return false;
+                else c++;
+        }
+        if (!c) return false;
+        return true
+    }
+    if (X.isDeepScan() && isEMS()) {
+        sName = "Thomas 'Tom' Pimmel's Editeur Musical Sequentiel module (.EMS)";
+        bDetected = 1;
+    }
+    return audioModule.finish();
+}

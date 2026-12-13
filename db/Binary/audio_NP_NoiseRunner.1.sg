@@ -1,0 +1,26 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/NoiseRunnerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "NoiseRunner module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 2108 || X.U16(0, _BE) > 64 || !X.U32(2, _BE)) return "";
+    var orders = X.U8(950);
+    if (!orders || orders > 127 || X.U8(953) > 63) return "";
+    var patterns = npPatterns(952, orders, 64);
+    if (!patterns || npSamples(942, 1, 8, "compressed") < 0) return "";
+    var bytes = 0;
+    for (var p = 0; p < 496; p += 16) {
+        var address = X.U32(p + 2, _BE);
+        var size = X.U16(p + 6, _BE) * 2;
+        var loop = X.U32(p + 8, _BE);
+        if (!address || !loop || X.U16(p, _BE) > 64 || loop < address) return "";
+        if (!size ? loop != address : loop - address + X.U16(p + 12, _BE) * 2 > size) return "";
+        bytes += size;
+    }
+    if (!bytes || 1084 + 1024 * patterns + bytes > X.Sz()) return "";
+    for (p = 1086; p < 2108; p += 4) if (X.U8(p) > 72) return "";
+    return npInfo(-1, orders, patterns, bytes);
+}

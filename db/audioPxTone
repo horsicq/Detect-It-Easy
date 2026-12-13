@@ -1,0 +1,129 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for PxTone variants.
+function readAudioPxTone() {
+    var v1, rough, dt, sV, nV, d, p = 0;
+    var t = 0,
+        c = "",
+        bad, bclock, lclock, bnum, btempo;
+    var bps, ch, bEnd, hkhd, hksz, lmeas, q;
+    var i = 0;
+
+    if (X.c("'PTCOLLAGE-'") || X.c("'PTTUNE--20'")) {
+        audioModule.headerGroup = 2;
+        //ref source code / pxtnService.cpp, pxtnDescriptor.cpp
+        bDetected = 1;
+        v1 = X.SA(2, 1);
+        if (v1 === "T") {
+            rough = 10; //used for clocking
+            sName = "Amaya 'Pixel' Daisuke's pxtone tune (.PTTUNE)"; //fmt[PIXEL_PXTONE_PTTUNE]
+        } else {
+            rough = 1;
+            sName = "Amaya 'Pixel' Daisuke's pxtone project (.PTCOP)"; //fmt[PIXEL_PXTONE_PTCOP]
+        }
+        dt = X.SA(10, 6);
+        if (dt <= "050227") {
+            sV = "v.x1x";
+            nV = 1
+        } else if (dt <= "050608") {
+            sV = "v.x2x";
+            nV = 2
+        } else if (dt <= "060115") {
+            sV = "v.x3x";
+            nV = 3
+        } else if (dt <= "060930") {
+            sV = "v.x4x";
+            nV = 4
+        } else if (dt <= "071119") {
+            sV = "v5";
+            nV = 5
+        }
+        d = dt.substr(0, 2) + "-" + dt.substr(2, 2) + "-" + dt.substr(4, 2);
+        sVersion = sV + "/20" + d;
+        switch (nV) {
+            case 1:
+            case 2:
+                p = 0x10;
+                break;
+            case 3:
+            case 4:
+                p = 0x14;
+                break;
+            default:
+                p = 0x14
+        }
+        t = c = bad = "";
+        bclock = lclock = bnum = btempo = bps = ch = 0;
+        bEnd = false;
+        while (!bEnd && p < X.Sz()) {
+            hkhd = X.SA(p, 8);
+            hksz = X.U32(p + 8, _LE);
+            //_l2r('px',p,hkhd)
+            switch (hkhd) {
+                case "PROJECT=":
+                    t = X.SC(p + 12, 0x10, "Shift_JIS");
+                    btempo = X.F32(p + 0x1C, _LE).toFixed(0);
+                    bclock = X.I16(p + 0x20, _LE);
+                    bnum = X.I16(p + 0x22, _LE);
+                    break;
+                case "evenMAST": //x4x
+                    if (X.U16(p + 12, _LE) != 3)
+                        sVersion += "/unk";
+                    else {
+                        var p_ = X.fSig(p + 3, 0x100, "'textNAME'") - 12;
+                        if (p_ > -12) p = p_ - hksz;
+                        else {
+                            p_ = X.fSig(p + 3, 0x100, "'textCOMM'") - 12;
+                            if (p_ > -12) p = p_ - hksz;
+                        }
+                    }
+                    break; //not gonna parse what vari-read gives me
+                case "MasterV5": //x5x
+                    if (hksz != 0xF) bad = bad.addIfNone('!badv5fmt');
+                    bclock = X.I16(p + 12) * rough;
+                    bnum = X.I8(p + 14);
+                    btempo = X.F32(p + 15).toFixed(0);
+                    lmeas = (X.I32(p + 0x17) / (bnum * bclock)).toFixed(0);
+                    //_l2r('px',p+15+12,'So, the last measure is '+lmeas+' at tempo '+btempo);
+                    break;
+                case "Event V5":
+                    var e, evtn = X.U32(p + 12, _LE);
+                    q = p + 11;
+                    for (e = 0; e < evtn; e++) { //hksz is broken in this chunk so it's like this, and yes it is slow
+                        for (i = 0; i < 5; i++) {
+                            if (X.U8(++q) < 0x80) break
+                        }
+                        q += 2;
+                        for (i = 0; i < 5; i++) {
+                            if (X.U8(++q) < 0x80) break
+                        }
+                    }
+                    hksz = 4 + q - p - 11;
+                    break;
+                case "textNAME":
+                    t = X.SC(p + 12, hksz, "Shift_JIS");
+                    break;
+                case "textCOMM":
+                    c = addEllipsis(X.SC(p + 12, hksz, "Shift_JIS"), 0xA0);
+                    break;
+                case "assiWOIC":
+                    ch++;
+                    break;
+                case "END=====":
+                case "pxtoneND":
+                    bEnd = true;
+                    break
+            }
+            p += 12 + hksz;
+        }
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            if (t != "no name") sOption(t);
+            sOptionT(c);
+            if (bclock + btempo + bnum > 0)
+                sOption('ch:' + ch + " bpm:" + btempo + " bclock:" + bclock + " bnum:" + bnum);
+            sOption(outSz(p), "sz:")
+        }
+    }
+    return audioModule.finish();
+}

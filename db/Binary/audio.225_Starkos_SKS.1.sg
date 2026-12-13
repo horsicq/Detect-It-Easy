@@ -1,0 +1,207 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: TARGHAN_STARKOS_SKS
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var bad, hz, xpos, spd0, ord, ptn, rows;
+    var ptnxpos, p = 0,
+        i = 0,
+        t = 0,
+        insns, ins, insn;
+    var ip, isz, iend, iname, l = 0,
+        x = 0,
+        y;
+    var sptn, curptn, notecnt, pp, psz, pins, pfvol;
+    var pfpitch, pnote;
+
+    if (X.c("'STK1.0SONG'") && [1, 2, 3].indexOf(X.U8(0x34)) >= 0 &&
+        X.U8(0x35) <= X.U8(0x3A) && X.U8(0x36) <= X.U8(0x35) &&
+        X.U8(0x38) <= 0x3F && X.U8(0x39) <= 5) {
+        audioModule.headerGroup = 2;
+        // format details here: https://modland.com/pub/documents/format_documentation/STarKos%20(.sks).md
+        sName = "Julien 'Targhan' Nevo's STarKos module (.SKS)";
+        bDetected = 1;
+        bad = "";
+        switch (X.U8(0x39)) {
+            case 0:
+                hz = 13;
+                break;
+            case 1:
+                hz = 25;
+                break;
+            case 2:
+                hz = 50;
+                break;
+            case 3:
+                hz = 100;
+                break;
+            case 4:
+                hz = 150;
+                break;
+            case 5:
+                hz = 300;
+                break;
+            default:
+                hz = 0;
+                bad = bad.addIfNone("!badRepFreq")
+        }
+        xpos = X.I8(0x37).toString();
+        if (xpos[0] != "-") xpos = "+" + xpos;
+        spd0 = X.U8(0x38);
+        ord = 1 + X.U16(0x3A);
+        ptn = -1;
+        rows = ptnxpos = 0;
+        p = 0x3C;
+        for (i = 0; i < ord * 4; i++) {
+            if ((i % 4) == 3) rows += X.U8(p) + 1;
+            else {
+                t = X.U8(p);
+                if (ptn < t) ptn = t;
+                if (X.I8(p + 1) >> 1) ptnxpos++
+            }
+            p += 2
+        }
+        ptn++;
+        insns = [];
+        const ifHard = 0x80,
+            ifPitch = 0x40,
+            ifArp = 0x20,
+            ifNoiseEtc = 0x10;
+        for (ins = 0; p < X.Sz() && ins < 0x100; ins++) {
+            insn = X.U16(p);
+            p += 2;
+            if (insn == 0xFFFF) break;
+            ip = p;
+            isz = X.U16(ip);
+            p += 4;
+            iend = 1 + X.U8(p + 2);
+            p += 5;
+            iname = X.SA(p, 8).trim();
+            p += 8;
+            if (iname != "") insns.push(iname);
+            if (X.isDeepScan())
+                for (l = 0; l < iend; l++) {
+                    x = X.U8(p++);
+                    if (!x) continue;
+                    if ((x & ifHard)) {
+                        y = X.U8(p++);
+                        if (x & 8) p++;
+                        if (y & 0x40) p++;
+                        if (x & 2) p++;
+                        if (x & 4) p += 2;
+                        if (x & 0x10) p += 2;
+                        if (x & 0x20) p += 2
+                    } else {
+                        if (x & ifNoiseEtc) {
+                            y = X.U8(p++);
+                            if (y & 0x40) {
+                                p += 2;
+                                if (x & (ifArp | ifPitch)) {
+                                    bad = bad.addIfNone("!badinsflags");
+                                    ins = l = 0xFFFE;
+                                    break
+                                }
+                            }
+                        }
+                        if (x & ifArp) p++;
+                        if (x & ifPitch) p += 2
+                    }
+                } else p = ip + isz;
+        }
+        for (sptn = 0; p < X.Sz(); sptn++) {
+            curptn = X.U16(p);
+            p += 2;
+            if (curptn == 0xFFFF) break;
+            p += X.U8(p)
+        }
+        if (X.isDeepScan()) notecnt = 0;
+        if (p < X.Sz() && ins < 0xFFFE)
+            for (i = 0; i <= ptn; i++) {
+                curptn = X.U16(p);
+                p += 2;
+                if (curptn != 0xFF && curptn != 0xFFFF && curptn > 0x200) {
+                    bad = bad.addIfNone("!badnptn");
+                    break
+                }
+                if (curptn == 0xFFFF) break;
+                pp = p;
+                psz = X.U16(pp);
+                if (X.isDeepScan()) {
+                    p += 2;
+                    var pvol = pins = -1,
+                        lc = 0;
+                    while (p < Math.min(X.Sz(), pp + psz)) {
+                        var ppitch = 0,
+                            lnp = p,
+                            pfnote = pfvol = pfpitch = false;
+                        x = X.U8(p++);
+                        if (x == 0xFF) break;
+                        else if (x & 0x80) lc += x & 0x7F;
+                        else if (x >= 0x60)
+                            switch (x & 0xF) {
+                                case 0:
+                                    pfvol = true;
+                                    pfpitch = false;
+                                    pvol = 0xF - X.U8(p++);
+                                    if (pvol < 0) {
+                                        bad = bad.addIfNone("!badptnvol0");
+                                        i = ptn;
+                                        p = pp + psz;
+                                        break;
+                                    }
+                                case 1:
+                                    pfvol = false;
+                                    pfpitch = true;
+                                    ppitch = -X.U8(p++);
+                                    break;
+                                case 2:
+                                    pfvol = pfpitch = true;
+                                    pvol = 0xF - X.U8(p++);
+                                    if (pvol < 0) {
+                                        bad = bad.addIfNone("!badptnvol2");
+                                        i = ptn;
+                                        p = pp + psz
+                                    }
+                                    ppitch = -X.U8(p++);
+                                    break;
+                                case 3:
+                                    pfnote = true;
+                                    pnote = "rst";
+                                    break;
+                                case 4:
+                                    pfnote = true;
+                                    pnote = "spl";
+                                    pins = X.U8(p++);
+                                    break;
+                            }
+                        else {
+                            pfnote = true;
+                            y = X.U8(p++);
+                            pfvol = !(y & 0x40);
+                            if (pfvol) pvol = 0xF - (y & 0xF);
+                            if (pins < 0 || !(y & 0x20)) pins = X.U8(p++);
+                            pfpitch = y & 0x10;
+                            if (pfpitch) ppitch = -X.I8(p++);
+                        }
+                        if (pfnote) notecnt++;
+                        lc++
+                    } //single pattern cycle
+                } else p = pp + psz;
+            } //patterns cycle
+        if (p > X.Sz()) bad = bad.addIfNone("!short");
+        if (bad != "") sVersion = sVersion.appendS("malformed" + bad, "/");
+        if (X.isVerbose()) {
+            sOptionT(X.SA(0x14, 0x20));
+            sOptionT(X.SA(0x0A, 0x0A), "by: ");
+            sOption("spd0:" + spd0 + (xpos != "+0" ? " xpos:" + xpos : "") + " ord:" + ord + " ptn:" + ptn + "+" + sptn +
+                " ins:" + ins +
+                (ptnxpos ? " ptn.xpos:" + ptnxpos : "") + " smp.ch:" + X.U8(0x34) + " rep.freq:" + hz + "Hz" +
+                " loop:" + (X.U8(0x36) ? Hex(X.U8(0x36)) + "-" : "") +
+                Hex(X.U8(0x35)) + (X.isDeepScan() ? " notes:" + notecnt : " rows:" + rows) + " sz:" + p)
+        }
+    }
+    return audioModule.finish();
+}

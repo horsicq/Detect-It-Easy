@@ -1,0 +1,46 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: LONERANGER_POLYTRACKER_PTM
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var ch, ord, ins, ptn, sV, bad, sn;
+    var i = 0,
+        mp, rsmp, p = 0,
+        t = 0,
+        sz = -1;
+
+    if (X.c("'PTMF'", 0x2C) && X.U8(0x1C) == 0x1A && X.U8(0x1E) <= 2 && isWithin(ch = X.U16(0x26), 1, 32) &&
+        (ord = X.U16(0x20)) < 256 && isWithin(ins = X.U16(0x22), 1, 255) && isWithin(ptn = X.U16(0x24), 1, 128)) {
+        audioModule.headerGroup = 2;
+        // ref https://web.archive.org/web/20151027135201if_/http://hackipedia.org/File%20formats/Music/Sample%20based/text/Poly%20Tracker%20module%20format.cp437.txt.utf-8.txt
+        sName = "Lone Ranger/AcmE's Poly Tracker module (.PTM)";
+        bDetected = 1;
+        sV = Hex(X.U16(0x1D));
+        sVersion = "v" + sV.substr(0, 1) + '.' + sV.substr(1, 2);
+        bad = '';
+        for (sn = [], i = mp = rsmp = 0, p = 0x260; i < ins; i++, p += 0x50) {
+            if (X.U8(p) & 3) {
+                rsmp++;
+                t = X.U32(p + 0x12);
+                if (mp < t) {
+                    mp = t;
+                    sz = t + X.U32(p + 0x16)
+                }
+            }
+            t = X.SC(p + 0x30, 0x1C, 'CP437').trim();
+            if (t.length) sn.push(t);
+        }
+        sz = Math.max(sz, p);
+        if (!rsmp) bad = bad.addIfNone('!badsmpavl');
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            sOptionT(X.SC(0, 0x1C, 'CP437'));
+            sOption(addEllipsis(sn.join(' ')), 'ins/msg:"', '"');
+            sOption('ch:' + ch + ' ord:' + ord + ' ptn:' + ptn + ' ins:' + ins + ' smp:' + rsmp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

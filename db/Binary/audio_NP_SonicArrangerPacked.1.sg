@@ -1,0 +1,49 @@
+// Detect It Easy: detection rule file
+// https://github.com/neumatho/NostalgicPlayer/blob/main/Source/Agents/Players/SonicArranger/SonicArrangerWorker.cs
+meta("audio", "Sonic Arranger packed module (.SA)");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 64 || !Binary.compare("'@OARV1.0@TBL'")) return;
+
+    // The song table is uncompressed. Each entry contains six big-endian words.
+    var songs = Binary.read_uint32(12, true);
+    var offset = 16 + 12 * songs;
+    if (!songs || offset + 12 > size) return;
+
+    // Each non-empty LH block has a count followed by its compressed byte size.
+    // Follow the headers without unpacking the audio.
+    function readBlock(marker) {
+        if (offset + 8 > size || !Binary.compare(marker, offset)) return -1;
+        var count = Binary.read_uint32(offset + 4, true);
+        offset += 8;
+        if (count) {
+            if (offset + 4 > size) return -1;
+            var bytes = Binary.read_uint32(offset, true);
+            offset += 4 + bytes;
+            if (!bytes || offset > size) return -1;
+        }
+        return count;
+    }
+
+    var positions = readBlock("'@VTB'");
+    if (positions < 1 || Binary.read_uint16(22, true) >= positions) return;
+    var rows = readBlock("'@TBL'");
+    if (rows < 1) return;
+    var instruments = readBlock("'@NST'");
+    if (instruments < 0 || offset + 8 > size || !Binary.compare("'@D8B'", offset)) return;
+    var samples = Binary.read_uint32(offset + 4, true);
+    if (offset + 8 + 42 * samples > size) return;
+
+    bDetected = true;
+    sVersion = "v1.0";
+    if (Binary.isVerbose()) {
+        sOption(songs, "song entries: ");
+        sOption(positions, "positions: ");
+        sOption(rows, "track rows: ");
+        sOption(instruments, "instruments: ");
+        sOption(samples, "samples: ");
+    }
+
+    return result();
+}

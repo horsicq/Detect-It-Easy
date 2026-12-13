@@ -1,0 +1,107 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: TADIC_GAMEMUSICCREATOR
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var allsmpsz, j = 0,
+        smps, k = 0,
+        p = 0,
+        o, l = 0;
+    var a = "",
+        n, ord, ptn, ords, i = 0,
+        m;
+    var notes, badnotes, badled, end, nps, d, np;
+    var debug = 0,
+        sz = -1;
+
+    function isGMC() {
+        //ref https://github.com/tonioni/WinUAE/blob/master/prowizard/rippers/GMC.c
+        // & https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_gmc.cpp
+        if (X.Sz() < 444 || !X.c("000000", 0xF0)) return;
+        //smp descriptions
+        allsmpsz = 0;
+        j = 0;
+        smps = [];
+        for (k = p = 0; k < 15; k++, p += 0x10) {
+            o = X.U32(p, _BE);
+            if (o > 0x7FFFFF || (o & 1)) return; //ofs
+            l = X.U16(p + 4, _BE) << 1; //length
+            if (l > 0xFFFF) return;
+            if (X.U8(p + 6)) return; //zero byte
+            if (X.U8(p + 7) > 0x40) return; //vol
+            a = X.U32(p + 8, _BE);
+            if (a > 0x7FFFFF || (a & 1)) return; //address
+            n = X.U16(p + 0xC, _BE); //looplen
+            if (n > 2 && n > l) return;
+            if (X.U16(p + 0xE, _BE) & 1) return; //datastart
+            allsmpsz += l;
+            if (l) smps.push([o, l]);
+        }
+        if (allsmpsz <= 4) return;
+        smps.sort(function (a, b) {
+            return a[0] - b[0]
+        });
+        for (k = 0; k < smps.length - 1; k++)
+            if (smps[k][0] + smps[k][1] > smps[k + 1][0]) return;
+        ord = X.U8(0xF3); //ptn table size
+        if (!isWithin(ord, 1, 0x64)) return;
+        ptn = 0;
+        ords = [];
+        for (i = 0; i < 100; i++) { //ptn order table
+            p = X.U16(0xF4 + i * 2, _BE);
+            if (p & 0x3FF) return;
+            if (i < ord) {
+                p >>= 10;
+                if (p > ptn && p != 63) ptn = p
+            }
+        }
+        ptn++;
+        if (ptn > 64) return;
+        m = notes = badnotes = badled = 0;
+        end = false;
+        p = 0x1BC;
+        nps = [];
+        if (p + ptn * 0x400 > Math.min(X.Sz(), 0xFFFC)) return;
+        for (i = 0; i < ptn && !end; i++) { //test pattern data
+            badnotes = badled = 0;
+            for (j = 0; j < 256 && !end; j++, p += 4) {
+                d = X.readBytes(p, 4);
+                np = (d[0] << 8) + d[1];
+                if (np && np != 0xFFFE)
+                    if (isWithin(np, 113, 856)) {
+                        notes++;
+                        if (!nps.includes(np)) nps.push(np);
+                        if (notes > 100 && !X.isDeepScan()) end = true;
+                    }
+                else badnotes++;
+                d[2] &= 0xF;
+                if (d[2] == 3 && d[3] > 0x40) badnotes++; //vol effect
+                if (d[2] == 4 && d[3] > 0x63) return;
+                if (d[2] == 5 && d[3] > ord + 1) return;
+            }
+            if (badnotes > 16) {
+                if (debug > 0) _log("GMCFault: over 16 bad notes");
+                return
+            }
+        }
+        nps = nps.length;
+        if (!notes) return;
+        if (nps <= 2 && !X.isHeuristicScan()) return; // that's not music...
+        sz = 0x1BC + ptn * 0x400 + allsmpsz;
+        return true
+    }
+    if (isGMC()) {
+        bDetected = 1;
+        sName = "Andreas Tadic's Game Music Creator module (.GMC)";
+        if (X.isVerbose()) {
+            sOption("ord:" + ord + " ptn:" + ptn + " smp:" + smps.length +
+                ((X.isDeepScan() || notes < 100) ? " notes:" + notes + "(" + nps + " diff.)" : '') +
+                " sz:" + outSz(sz));
+            if (X.Sz() < sz) sVersion = "malformed!short"
+        }
+    }
+    return audioModule.finish();
+}

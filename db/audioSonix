@@ -1,0 +1,128 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for Sonix variants.
+function readAudioSonix(firstVariant) {
+    var a0, a1, title = "", author = "", inst, format, d1;
+    var trackCount = 0, sz = -1;
+    var fmt, ext, d3, d2, t = 0;
+
+    // https://wiki.amigaos.net/wiki/SMUS_IFF_Simple_Musical_Score
+    // SHDR precedes the tracks. NAME, AUTH and instrument references are optional.
+    function readScore() {
+        if (X.Sz() < 32 || !X.c("'SMUS'", 8)) return false;
+        var end = 8 + X.U32(4, _BE);
+        if (end < 32 || end > X.Sz()) return false;
+        var offset = 12, tracks = 0, expectedTracks = 0, sonix = false;
+        for (var chunks = 0; offset < end && chunks < 1024; chunks++) {
+            if (offset + 8 > end) return false;
+            var id = X.SA(offset, 4), length = X.U32(offset + 4, _BE);
+            var data = offset + 8;
+            offset = data + length + (length & 1);
+            if (offset > end) return false;
+            if (id === "SHDR") {
+                if (expectedTracks || length < 4 || X.U8(data + 2) > 127) return false;
+                expectedTracks = X.U8(data + 3);
+                if (!expectedTracks) return false;
+            } else if (id === "TRAK") {
+                if (!expectedTracks || (length & 1)) return false;
+                tracks++;
+            } else if (id === "SNX1") {
+                sonix = true;
+            } else if (X.isVerbose() && length && length <= 256) {
+                if (id === "NAME") title = X.SA(data, length).trim();
+                if (id === "AUTH") author = X.SA(data, length).trim();
+            }
+        }
+
+        // Some Sonix files declare more tracks than fit inside FORM.
+        // Never follow them past the end of the container.
+        if (offset !== end || !tracks || (!sonix && tracks !== expectedTracks)) return false;
+        if (!sonix) {
+            format = "Electronic Arts' Simple Musical Score";
+            trackCount = tracks;
+        }
+        sz = end;
+        fmt = 2;
+        ext = "smus";
+        return true;
+    }
+
+    function isSMUS() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/SonixMusicDriver/Sonix Music Driver_v1.asm
+        a0 = a1 = 0;
+        title = inst = '';
+        format = "Aegis Sonix Music Driver";
+        if (X.c("'FORM'")) return readScore();
+        if (firstVariant) return false;
+        if (!(X.U16(0, _BE) & 0xF0)) {
+            d3 = 20;
+            d1 = 4;
+            while (d1) {
+                d2 = X.I32(a0, _BE);
+                if (d2 <= 0 || (d2 & 1)) return;
+                a0 += 4;
+                d3 += d2;
+                d1--
+            }
+            if (d3 >= X.Sz()) return;
+            a0 += 4;
+            d1 = 4;
+            while (d1) {
+                t = X.U16(a0, _BE);
+                if (!(t & 0x8000)) return;
+                if (t != 0xFFFF)
+                    if ((t >> 16) > 0x84) return;
+                a0 += X.I32(a1, _BE);
+                a1 += 4;
+                d1--
+            }
+            if (!X.U8(a0)) return;
+            sz = X.fSig(a0, 0x200, "0000");
+            if (sz > 0) {
+                while (a0 < sz) {
+                    inst = inst.appendS(X.SA(a0, t = X.fSig(a0, 0x200, "00") - a0), '; ');
+                    a0 += t + 1;
+                };
+                sz += 2;
+            }
+            fmt = 0;
+            ext = "snx"
+        } else { //TinyCheck
+            if (X.Sz() < 333) return;
+            a1 = 0x30;
+            if (X.I32(a1, _BE) != 0x140) return;
+            a1 += 4;
+            d1 = 3;
+            while (d1) { //NextPos2
+                d2 = X.I32(a1, _BE);
+                a1 += 4;
+                if (d2 <= 0 || (d2 & 1) || d2 > X.Sz()) return;
+                if (X.I16(d2, _BE) != -1) {
+                    if (X.I32(d2, _BE) || X.I16(d2 + 4, _BE)) return;
+                    t = X.U8(d2 + 6);
+                    if (!isWithin(t, 0x80, 0x82)) return;
+                }
+                d1--
+            }
+            sz = X.fSig(d2, 0x200, "FFFF");
+            if (sz > 0) sz += 2;
+            fmt = 1;
+            ext = "tiny"
+        }
+        return true
+    }
+    if (isSMUS()) {
+        if ((format === "Electronic Arts' Simple Musical Score") !== firstVariant) return false;
+        sName = format + " module (." + ext + ")"; //fmt[SIMPLEMUSICALSCORE_SMUS]
+        sVersion = "f." + fmt;
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (title.length) sOption(title);
+            if (author) sOption(author, "author: ");
+            if (trackCount) sOption(trackCount, "tracks: ");
+            if (inst.length) sOption(inst, '+instr.:"', '"');
+            sOption('sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

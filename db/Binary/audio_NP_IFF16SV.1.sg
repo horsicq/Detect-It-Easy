@@ -1,0 +1,51 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Agents/SampleConverters/Iff16Sv/Iff16SvLoaderWorkerBase.cs
+
+meta("audio", "IFF 16-bit sampled voice (.16SV,.IFF16)");
+
+function detect() {
+    if (!X.c("'FORM' ........ '16SV'")) return;
+    var end = X.U32(4, _BE) + 8;
+    if (end < 50 || end > X.Sz()) return;
+
+    var header = 0, bodyBytes = 0, channels = 1, fields = [];
+    var names = { NAME: "name", AUTH: "author", ANNO: "annotation", "(c) ": "copyright" };
+    var p = 12;
+    for (var i = 0; i < 256 && p + 8 <= end; i++) {
+        var tag = X.SA(p, 4), size = X.U32(p + 4, _BE);
+        p += 8;
+        if (p + size > end) return;
+        if (tag == "VHDR") {
+            if (header || size < 20 || X.U8(p + 15) != 0) return;
+            header = p;
+        } else if (tag == "BODY") {
+            if (bodyBytes || size % 2) return;
+            bodyBytes = size;
+        } else if (tag == "CHAN" && size >= 4) {
+            channels = X.U32(p, _BE) == 6 ? 2 : 1;
+        } else if (X.isVerbose() && size && names.hasOwnProperty(tag) && fields.length < 8) {
+            fields.push({ name: names[tag], offset: p, size: Math.min(size, 256) });
+        }
+        p += size + (size & 1);
+    }
+    if (!header || !bodyBytes || p != end || bodyBytes % (channels * 2)) return;
+    bDetected = true;
+    sVersion = "PCM";
+    if (X.isVerbose()) {
+        for (var j = 0; j < fields.length; j++) {
+            var field = fields[j];
+            var text = X.SC(field.offset, field.size, "ISO-8859-1").split("\x00")[0];
+            sOptionT(addEllipsis(text.replace(/[\x01-\x1f\x7f]+/g, " ")), field.name + ": ");
+        }
+        var rate = X.U16(header + 12, _BE), octaves = X.U8(header + 14);
+        sOption("ch:" + channels);
+        if (rate) sOption(rate + "Hz");
+        if (octaves) sOption("octaves:" + octaves);
+        if (octaves == 1) {
+            // Different octaves are alternate samples. Only time one waveform.
+            if (rate) sOption(audioDurationMs(1000 * bodyBytes / (2 * channels * rate)), "sample length: ");
+            if (X.U32(header + 4, _BE)) sOption("looped");
+        }
+    }
+    return result();
+}

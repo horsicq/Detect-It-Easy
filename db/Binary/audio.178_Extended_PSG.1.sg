@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KOLPAKOV_EXTENDED_PSG
+
+meta("audio", "");
+
+// https://github.com/rio-rattenrudel/Ay_Emul/blob/3d79f4fd06a17e8c765d27974d831216a37df8de/Ay_Emul.fmt
+// Z80Stealth 0.503 z80s_faq.eng describes the 16-byte header and five-byte events.
+function detect() {
+    if (!audioModule.eligible(2) || X.Sz() < 21 || !X.c("'EPSG' 1A")) return;
+    if ((X.Sz() - 16) % 5 || !X.c("000000000000", 10)) return;
+    var machine = X.U8(5), ticks = X.U32(6, _LE);
+    if (machine == 0 || machine == 1) {
+        if (ticks) return;
+        sVersion = machine ? "Pentagon" : "ZX Spectrum 128k";
+    } else if (machine == 255 && ticks) {
+        sVersion = "custom timing";
+    } else return;
+
+    // Each event is a register write or a five-byte interrupt marker.
+    var end = Math.min(X.Sz(), 16 + 5 * 64);
+    for (var p = 16; p < end; p += 5) {
+        if (X.U8(p) > 15 && !X.c("FFFFFFFFFF", p)) return;
+    }
+    audioModule.headerGroup = 2;
+    bDetected = true;
+    sName = "Kirill Kolpakov's Extended PSG chiptune (.EPSG)";
+    if (X.isVerbose()) {
+        if (ticks) sOption("T-states per interrupt:" + ticks);
+        sOption("events:" + ((X.Sz() - 16) / 5));
+    }
+    return audioModule.finish();
+}

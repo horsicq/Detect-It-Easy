@@ -1,0 +1,39 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: HASAN_DSIK_DSM
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var sz = -1,
+        p = 0,
+        smp, hkhd, hksz;
+
+    if (X.c("'RIFF'........'DSMFSONG'") && X.U16(0x36) <= 128 && X.U16(0x38) <= 128 &&
+        X.U16(0x3C) <= 256 && X.U16(0x3E) <= 16) {
+        audioModule.headerGroup = 1;
+        sName = "Carlos Hasan's Digital Sound Interface Kit module (.DSM)";
+        bDetected = 1;
+        sVersion = "RIFF";
+        if (X.isVerbose()) {
+            sOptionT(X.SC(0x14, 28, 'CP437'));
+            sz = X.U32(4) + 8;
+            p = 0xC;
+            smp = 0;
+            while (p < sz) {
+                hkhd = X.SA(p, 4);
+                hksz = X.U32(p + 4);
+                p += 8;
+                if (hkhd == "INST") smp++
+                p += hksz;
+            }
+            if (p > X.Sz()) sVersion += "/malformed!badchunk"; //+hkhd+" @"+Hex(p-hksz-8)+"="+Hex(hksz);
+            sOption("ch:" + Math.max(1, X.U16(0x3E)) + " spd0:" + X.U8(0x42) + " bpm0:" + X.U8(0x43) +
+                " ord:" + X.U16(0x38) + "(" + X.U16(0x34) + "-" + X.U16(0x36) +
+                ") ptn:" + X.U16(0x3C) + " smp:" + X.U16(0x3A) + "/" + smp +
+                " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

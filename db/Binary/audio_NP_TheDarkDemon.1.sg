@@ -1,0 +1,31 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/TheDarkDemonFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "The Dark Demon module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 1588 || !X.U8(0) || X.U8(0) > 127 || X.U32(130, _BE) < 564) return "";
+    var orders = X.U8(0);
+    var patterns = npPatterns(2, orders, 127);
+    if (!patterns) return "";
+    for (var p = 2 + orders; p < 130; p++) if (X.U8(p)) return "";
+    var bytes = 0;
+    for (p = 130; p < 564; p += 14) {
+        var address = X.U32(p, _BE);
+        var size = X.U16(p + 4, _BE) * 2;
+        var loop = X.U32(p + 8, _BE) - address;
+        if (address < 564 || X.U8(p + 7) > 64 || loop < 0 || loop > size || loop + 2 * X.U16(p + 12, _BE) > size + 2) return "";
+        bytes += size;
+    }
+    if (bytes <= 2 || 564 + bytes + patterns * 1024 > X.Sz()) return "";
+    for (p = 564 + bytes; p < 1588 + bytes; p += 4) {
+        var note = X.U8(p + 1);
+        var effect = X.U8(p + 2) & 15;
+        var value = X.U8(p + 3);
+        if (X.U8(p) > 31 || note > 72 || note % 2) return "";
+        if (((effect == 12 || effect == 13) && value > 64) || (effect == 11 && value > 127)) return "";
+    }
+    return npInfo(-1, orders, patterns, bytes);
+}

@@ -1,0 +1,94 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: APCTCP_DIGIBOOSTERPRO_DBM
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var p = 0,
+        done, gotinfo, bad, ord, insts, titles;
+    var hkhd, hksz, x = 0,
+        ins, info = "",
+        q, t = 0;
+    var i = 0,
+        c3freq, title = "";
+
+    if (X.c("'DBM0'........'NAME'0000002C") && X.U8(4) < 4 &&
+        X.c("'INFO'0000000A", 0x3C) && (X.c("'SONG'", 0x4E) || X.c("'INST'", 0x4E)) &&
+        X.U16(0x44, _BE) <= 255 && X.U16(0x46, _BE) <= 255 &&
+        X.U16(0x4A, _BE) <= 1024 && X.U16(0x4C, _BE) >= 4 &&
+        X.U16(0x4C, _BE) <= 254) {
+        audioModule.headerGroup = 1;
+        // ref http://www.digibooster.de/en/format.php
+        // & https://www.amigafuture.de/app.php/dlext/details?df_id=5071
+        sName = "Andeas Magerl/APC&TCP's DigiBooster Pro module (.DBM)";
+        bDetected = 1;
+        sVersion = "v" + X.U8(4) + "." + X.U8(5).padStart(2, '0');
+        p = 8;
+        done = gotinfo = false;
+        bad = "";
+        if (X.isVerbose()) ord = [];
+        insts = [];
+        titles = [];
+        for (var chunk = 0; !done && p + 8 <= X.Sz() && chunk < 4096; chunk++) {
+            hkhd = X.SA(p, 4);
+            hksz = X.U32(p + 4, _BE);
+            p += 8;
+            if (hksz > X.Sz() - p) break;
+            switch (hkhd) {
+                case "INFO":
+                    x = X.U16(p + 4, _BE);
+                    ins = X.U16(p, _BE);
+                    info = "ch:" + X.U16(p + 8, _BE) + " ptn:" + X.U16(p + 6, _BE) +
+                        " ins:" + ins + " smp:" + X.U16(p + 2, _BE);
+                    gotinfo = true;
+                    break;
+                case "SONG":
+                    if (!gotinfo) {
+                        bad = bad.addIfNone("!badchunkorder");
+                        break
+                    }
+                    if (!X.isVerbose()) break;
+                    q = 0;
+                    while (q + 46 <= hksz && titles.length < 64) {
+                        t = X.SC(p + q, 44, 'CP1250').trim();
+                        titles.push(t);
+                        q += 44;
+                        ord.push(X.U16(p + q, _BE));
+                        q += 2 + ord[ord.length - 1] * 2
+                    }
+                    break;
+                case "INST":
+                    if (!gotinfo) {
+                        bad = bad.addIfNone("!badchunkorder");
+                        break
+                    }
+                    for (i = 0; i < ins && i * 50 + 50 <= hksz; i++) {
+                        t = X.SA(p + i * 50, 34).trim();
+                        if (t != "") insts.push(t);
+                        c3freq = X.U32(p + i * 50 + 34, _BE);
+                        if (c3freq < 2000 || c3freq > 192000) bad = bad.addIfNone("!badc3freq");
+                    }
+                    break;
+                case "SMPL":
+                    if (!gotinfo) bad = bad.addIfNone("!badchunkorder");
+                    done = true
+            }
+            p += hksz;
+        }
+        if (!done || p > X.Sz()) bad = bad.addIfNone("!short");
+        if (bad != "") sVersion = sVersion.appendS("malformed" + bad, "/");
+        if (X.isVerbose()) {
+            title = X.SA(0x10, 0x2C).trim();
+            sOption(title);
+            sOption(titles.join("; "), (!title && title.length == 1 ? "songs:" : ""));
+            if (title == "" && !titles.length) sOptionT(X.SA(0xD8, 28));
+            if (x > 1) sOption(x, "×");
+            sOptionT(addEllipsis(insts.join(" "), 0x100, 0xA0), 'smp/msg: "', '"');
+            info = "ord:" + ord.join("+") + " " + info;
+            sOption(info + " sz:" + outSz(p))
+        }
+    }
+    return audioModule.finish();
+}

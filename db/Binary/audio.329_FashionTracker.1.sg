@@ -1,0 +1,85 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: FASHION_TRACKER_EX
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var a2, bad, org, d1, smplen, smpp, smplp;
+    var smpnvol, ptn, songpos, len, a1, songsz, d0;
+    var smp, sz = -1,
+        smpsz, t = 0,
+        dur;
+
+    function isFashionTracker() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/FashionTracker-v1.0/FashionTracker.asm
+        if (!X.c("13FC0040 ........ 4E710439 0001") || !X.c("66F44E75 48E7FFFE", 18)) return;
+        a2 = 0;
+        bad = "";
+        while (X.U16(a2, _BE) != 0x2379 && a2 <= 1000) a2 += 2; //FindOri
+        if (a2 > 1000) //corrupt module
+            if (X.isHeuristicScan()) bad = "!badorigin";
+            else return;
+        org = X.U32(a2 - 4, _BE);
+        a2 = 0;
+        d1 = 1;
+        do { //GetValues:
+            // a3 = smplen    a3+4 = smpp      a3+8 = smplp
+            // a3+12 = smpn+vol      a3+16 = ptn     a3+20 = songpositions
+            if (X.U16(a2, _BE) == 0x23D1) { // L???
+                smplen = X.I32(a2 + 8, _BE) - org;
+                smpp = X.I32(a2 - 6, _BE) - org;
+                smplp = X.I32(a2 + 24, _BE) - org;
+                smpnvol = X.I32(a2 - 30, _BE) - org;
+                d1 -= 6;
+            } else if (X.U32(a2, _BE) == 0xC0FC0400) { //NoL
+                ptn = X.I32(a2 + 6, _BE) - org;
+                d1 += 3;
+            } else if (X.U32(a2, _BE) == 0x0C790400) { //NoPa
+                songpos = X.I32(a2 + 12, _BE) - org;
+                len = X.I32(a2 + 34, _BE);
+                d1 += 2;
+            }
+            a2 += 2 //NextW
+        } while (a2 < 1000);
+        if (d1)
+            if (X.isHeuristicScan()) bad = bad.addIfNone("!badval");
+            else return;
+        a1 = smpp;
+        songsz = X.I32(smpp, _BE) - org;
+        d0 = X.I32(a1 - 4, _BE) << 1;
+        a2 = smplen;
+        d1 = a1 - a2;
+        a1 += d1;
+        d1 >>= 2;
+        smp = d1;
+        d1 = X.I32(a1 - 4, _BE) - org;
+        sz = d0 + d1;
+        smpsz = sz - songsz;
+        a1 = songpos;
+        a2 = a1 + len;
+        ptn = 0;
+        do {
+            t = X.U8(a1);
+            if (ptn < t) ptn = t;
+            a1++
+        } while (a1 < a2); //GetPat
+        ptn++;
+        d1 = (d0 - 1) * 6;
+        d0 = d1;
+        d1 *= 0x376B;
+        dur = Math.floor(d1 * 64 / (709379 - 3));
+        return true
+    }
+    if (X.isDeepScan() && isFashionTracker()) {
+        sName = "Fashion Tracker module (.EX)";
+        bDetected = 1;
+        sVersion = "v1.0";
+        if (bad) sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            sOption("ord:" + len + " ptn:" + ptn + " smp:" + smp + " songsz:" + songsz + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

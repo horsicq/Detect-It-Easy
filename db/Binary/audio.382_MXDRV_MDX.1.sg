@@ -1,0 +1,324 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KONAMI_MUSICDATAEXTENDED_MDX
+
+meta("audio", "");
+if (typeof parseMUAP98 === "undefined") includeScript("bytecodeparsers");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var debug = 0,
+        da1, crypt, sus, i = 0,
+        title = "",
+        p = 0;
+    var pdxfn, ofs, bad, comp, ch, lzxsz, sz = -1;
+    var usedch, bpm0, notes, vdn, vd, m, chn;
+    var oldchn, mp, vds, visited, k = 0,
+        clk, stop;
+    var a = "",
+        b, t = 0;
+
+    function isMXDRV() {
+        // fmt https://www.vector.co.jp/download/file/dos/art/fh003454.html / DOC/MDXFORM.DOC
+        // ref ditto / SRC/MDX2MUS.ASM
+        // useful links: https://gorry.haun.org/mx/index_e.html
+        function re(p, t) {
+            if (debug > -1) _l2r('mdx', p, t);
+            return false
+        }
+        //detection starts from here
+        if (X.Sz() < 4 + 2 + 9 * 2 + 9 * 2) return false; //0d0a1a+00, vd ptr, chn ptrs, f100 f100....
+        da1 = X.fSig(0, Math.min(0x400, X.Sz()), "0D0A1A"); //the longest title I saw was that long
+        if (da1 < 0) return false;
+        crypt = X.c("00'crypt'", da1 - 6);
+        sus = crypt ? -10 : 0;
+        for (i = 0; i < da1; i++)
+            if (X.U8(i) < 0x20 && [0, 9, 0x1B, 0xA, 0x1A].indexOf(X.U8(i)) < 0) return false;
+        title = X.SC(0, da1, 'SJIS');
+        p = X.fSig(da1 + 3, Math.min(15, X.Sz() - da1), "00");
+        if (p < 0) return false;
+        if (da1 + 3 != p)
+            pdxfn = X.SC(da1 + 3, p, 'SJIS');
+        else pdxfn = "";
+        p++;
+        ofs = p;
+        bad = '';
+
+        comp = false;
+        ch = 9;
+        if (X.SA(ofs + 4, 4) == "LZX " && (lzxsz = X.U32(ofs + 0x12, _BE))) {
+            comp = true;
+            sz = X.fSig(ofs + 0x16, TOEOF, "'[ LZX.X ]'0D0A0000") + 13;
+            if (sz < 13) bad = bad.addIfNone('!short');
+            usedch = ch;
+            bpm0 = notes = vdn = 0;
+            //re(ofs,"←ofs, lzxsz = "+lzxsz+" sz="+Hex(sz));
+            return true; // stop right there because omg no
+        }
+
+        if (crypt) vd = -1;
+        else {
+            vd = X.U16(ofs, _BE) + ofs;
+            if (vd > X.Sz()) {
+                vd = -1;
+                sus++
+            }
+            //the bytes before voicedata (OPM voices, instruments) will be the F1 command (stop playback),
+            //UNLESS, for example, you're Dig Dug2/dd2-10.mdx which is 84k long and the ins ptr just can't reach there
+            //It still plays, so we have to accept this mockery, but we're holding a grudge...
+            if (X.U8(vd - 2) != 0xF1 && X.U8(vd - 3) != 0xF1) {
+                vd = -1;
+                sus++
+            }
+            //re(vd,'vd')
+            p += 2;
+        }
+        if (!X.c("0014", p) && !X.c("0022", p)) return false;
+        m = Math.min(0xFFFFF, X.Sz() - 2); //dd2-10.mdx is larger than it'd be allowed but still plays
+        if (crypt) {
+            sz = X.fSig(ofs + 20, m, "'protected by cryptmdx v1.00 (c)1995 H.Yano'00") + 0x2B;
+            usedch = ch;
+            bpm0 = 0;
+            return true
+        }
+        var chn0 = chn = oldchn = X.U16(p, _BE) + ofs; //we begin with mml data 0 ptr, stored as offset from post-info point 
+        if (!isWithin(chn, p, m)) return re(chn, '!chn' + Hex(p) + '-' + Hex(m)); // it shouldn't point at EoF-ish nor to 0 or 1
+        ch = (chn - ofs - 2) / 2; //0x14 or 0x22, ie. either 9 or 16
+        usedch = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        notes = vdn = mp = 0;
+        vds = [];
+        bpm0 = -1;
+        var q = -1,
+            lp = [],
+            v = [0, 1]; // v is for registering the presence of expected commands across the file; all must be 1
+        if (X.isDeepScan()) {
+            visited = [];
+            for (i = 0; i < m; i++) visited[i] = 0
+        } // to keep looping in check
+
+        for (k = 1; k <= ch; k++) { //check the rest of channels
+            p += 2;
+            //re(p,'--= Parsing ch'+k+'/'+ch+' =--');
+            if (p > mp) mp = p;
+            if (k == ch)
+                if (isWithin(vd, oldchn + 2, X.Sz())) chn = vd;
+                else chn = m;
+            else {
+                chn = X.U16(p, _BE) + ofs;
+                if (!isWithin(chn, oldchn + 2, m) || (X.U8(chn - 2) != 0xF1 && X.U8(chn - 3) != 0xF1)) {
+                    //re(chn,'DEBUG2:'+Hex(X.U24(chn-3,_BE))+' ch'+ch);
+                    chn = oldchn;
+                    usedch[k - 1] = false;
+                }
+                if (!isWithin(chn, oldchn + 2, m)) {
+                    re(chn, '!p=' + Hex(p) + ',ch[' + k + '] not between ' + Hex(oldchn + 2) + ' and ' + Hex(m));
+                    sus += 2
+                }
+                if (X.U8(chn - 2) != 0xF1 && X.U8(chn - 3) != 0xF1) {
+                    bad = bad.addIfNone('!badchnend@' + Hex(chn - 2) + '=' + Hex(X.U24(chn - 3, _BE)));
+                    if (!X.isDeepScan()) sus++
+                }
+            }
+            clk = 0;
+            var cnotes = 0;
+
+            if (X.isDeepScan())
+                for (q = oldchn, stop = false; !stop && q != chn && q < m;) {
+
+                    //_log(''+Hex(q)+' >> '+MDXCmdStr(k-1,q)); // !! the heavy logger of music data here. Much fun, much debug info
+
+                    visited[q] = 1;
+                    if (q > mp) mp = q;
+                    var c = X.U8(q++);
+                    if (c < 0x80) clk += c + 1; //rest
+                    else if (c <= 0xDF) {
+                        cnotes++;
+                        notes++;
+                        usedch[k - 1] = true;
+                        clk += X.U8(q++) + 1
+                    } //note or sample
+                    else switch (c) { //MMLscript
+                        case 0xFF:
+                            if (bpm0 < 0) bpm0 = X.U8(q);
+                            q++;
+                            break; //tempo0 (t)
+                        case 0xFE:
+                            a = X.U8(q);
+                            b = X.U8(q + 1); //OPM reg set: reg and data
+                            if (!isYM2151Reg()) {
+                                sus++;
+                                bad = bad.addIfNone('!OPMreg@' + Hex(q - 2))
+                            } else if (a == 8 && (b & 0xC8)) {
+                                cnotes++;
+                                notes++;
+                                usedch[b & 7] = true
+                            } else if (isWithin(a, 0x60, 0x7F)) v[0] = true;
+                            q += 2;
+                            break;
+                        case 0xFD:
+                            t = X.U8(q++);
+                            if (vds.indexOf(t) < 0) vds.push(t);
+                            break; //vd selection (@)
+                        case 0xFC:
+                            q++;
+                            break; //pan
+                        case 0xFB:
+                            t = X.U8(q++);
+                            if (isWithin(t, 0x16, 0x7F)) {
+                                bad = bad.addIfNone('!FB@' + Hex(q - 2) + '=' + Hex(t));
+                                sus++
+                            }
+                            v[0] = 1;
+                            break; //volume (v or @v)
+                        case 0xFA:
+                        case 0xF9:
+                        case 0xF7:
+                        case 0xEE:
+                        case 0xE8:
+                            break; //vmin, vmax, let ring, PCM8wide, syncwait, useful4Ach-head
+                        case 0xF8:
+                            t = X.U8(q++);
+                            if (!t /* || isWithin(t,9,0x7f)*/ ) {
+                                bad = bad.addIfNone('!F8@' + Hex(q - 1));
+                                sus++
+                            }
+                            break; //snd len (q or @q)
+                        case 0xF6:
+                            if (X.U8(q + 1)) q++;
+                            else q += 2;
+                            break; //repeat start: num, 00 (apparently not always present)
+                        case 0xF5:
+                            if (X.U8(q + X.I16(q, _BE) - 1) != 0xF6) {
+                                bad = bad.addIfNone('!F5→F6@' + Hex(q));
+                                sus++
+                            }
+                            q += 2;
+                            break; //repeat end: ofs to repstart+2
+                        case 0xF4:
+                            if (X.U8(q + X.I16(q, _BE) + 1) != 0xF5) {
+                                bad = bad.addIfNone('!F4→F5@' + Hex(q));
+                                sus++
+                            }
+                            q += 2;
+                            break; //repeat stop: ofs to repend+1
+                        case 0xF3:
+                            q += 2;
+                            break; //detune (D)
+                        case 0xF2:
+                            q += 2;
+                            break; //portamento (_)
+                        case 0xF1: //endplay (optionally loopptr)
+                            //we'll stop here, ignoring possible unused music data that may follow past it,
+                            //because some files, like dd2-00.mdx, use the space BETWEEN channels to store unrelated data... 
+                            if (X.U8(q)) {
+                                lp[k] = q + 2 + X.I16(q, _BE);
+                                //normally, the loop is the channel's end but dd1-*.mdx are using F1 like jmp $+...
+                                //if(!isWithin(lp[k],oldchn,chn)) {
+                                if (!isWithin(lp[k], chn0, m)) {
+                                    bad = bad.addIfNone('!loopOOB@' + Hex(q - 1));
+                                    sus++
+                                }
+                                if (visited[lp[k]]) {
+                                    stop = true;
+                                    q += 2
+                                } else q = lp[k];
+                            } else q++;
+                            if (vd > 0 && vd < q) vd = q;
+                            break;
+                        case 0xF0:
+                            q++;
+                            break; // key-on delay (k)
+                        case 0xEF:
+                            q++;
+                            break; //send sync to channel #
+                        case 0xED:
+                            q++;
+                            break; //ADPCM/noisewave#, H or P(f command)
+                        case 0xEC:
+                        case 0xEB:
+                        case 0xEA:
+                            t = X.U8(q++); //LFO ctl for 音程, 音量. OPMLFO ctl
+                            if (t != 0x80 && t != 0x81) q += 4;
+                            break;
+                        case 0xE9:
+                            q++;
+                            break; //LFO delay (MD)
+                        case 0xE7:
+                            if (X.U8(q) != 1) {
+                                bad = bad.addIfNone('!E7@' + Hex(q - 1));
+                                sus++
+                            }
+                            q += 2;
+                            break //fadeout: 01, spd ($FO)
+                        default:
+                            stop = true;
+                            bad = bad.addIfNone('!unk' + Hex(c));
+                            sus++ //unknown commands do stop-play
+                    }
+                    if (q > mp) mp = q;
+                } // /if isDeepScan scan the channel
+            if (cnotes) usedch[k - 1] = true;
+            //re(oldchn,'ch'+(k-1)+' stopped @'+Hex(q)+', has '+Hex(chn-oldchn)+' data ...'+Hex(X.U24(chn-3,_BE))+']')
+            //re(q,'ch'+(k-1)+' v:'+v.join('')+' clk:'+clk+' ... cmd:'+Hex(c))
+            oldchn = chn;
+            if (sus > 8) return re(mp, sus + ' ' + bad);
+        } // /for k=1; k<=ch
+        if (X.isDeepScan() && v[0] != '1') {
+            bad = bad.addIfNone('!novol');
+            sus++
+        }
+        if (sus > 8) return re(mp, sus + ' ' + bad);
+        if (vd > 0 && vd < chn) {
+            bad = bad.addIfNone('!ins@' + Hex(vd) + '<chn@' + Hex(chn));
+            sus++
+        }
+
+        if (X.isDeepScan()) {
+            vdn = vds.length;
+            vds.sort(function (a, b) {
+                return a - b
+            });
+            var vdsavl = [];
+            m = Math.min(X.Sz(), vd + 0x1B00);
+            //re(vd+vdn*27,'vd used:'+outArray(vds,16))
+            for (p = (vd > 0 && vd < chn) ? chn : (vd > 0) ? vd : p; vds.length && p < m; p += 0x1B) {
+                if (!vds.length) break; //found all the instruments we used
+                if (!(X.U8(p + 1) & 0xC0) && !(X.U8(p + 2) & 0xF0) //test for empty bytes at FL&CON and slot mask
+                    &&
+                    vdsavl.indexOf(t = X.U8(p)) < 0) //a new instrument found
+                    vdsavl.push(t);
+                else break; //test for dupes
+                vds = vds.filter(function (a, b, c) {
+                    return a != X.U8(p)
+                }); //remove the matching element from the used vd list
+                if (p >= mp) mp = p + 27;
+            }
+            vdsavl.sort(function (a, b) {
+                return a - b
+            });
+            //re(p,'vdfound:'+outArray(vdsavl,16))
+            if (vds.length) bad += '!missingInst' + outArray(vds, 16);
+            sz = mp;
+        }
+        if (vd == X.Sz()) sz = vd;
+        return true;
+    }
+    if (isMXDRV()) {
+        sName = "Konami's X68k Music Data eXtended module (.MDX)";
+        bDetected = 1;
+        if (pdxfn != "") sVersion = sVersion.appendS('+ ' + pdxfn, ' ');
+        if (ch > 9) sVersion += "#EX-PCM";
+        if (comp) sVersion = sVersion.appendS('compressed', '/');
+        if (crypt) sVersion = sVersion.appendS('cryptmdx', '/');
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad + (sus ? '/sus' + sus : ''), '/');
+        if (X.isVerbose()) {
+            sOption(addEllipsis(title), '"', '"');
+            for (ch = 0, i = 0; i < 16; i++)
+                if (usedch[i]) ch++;
+            if (!crypt) sOption('ch:' + ch + ' bpm0:' + (bpm0 < 0 ? 'default' : bpm0) +
+                (notes ? ' notes:' + notes : '') + (vdn ? ' ins:' + vdn : '') + (sz > 0 ? ' sz:' + outSz(sz) : ''));
+            else sOption('sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,64 @@
+// Detect It Easy: DiE-JS framework file
+// https://xiph.org/vorbis/doc/v-comment.html
+// Input is one bounded comment block, without its FLAC or Vorbis packet header.
+function audioVorbisComments(bytes, framingBit) {
+    var labels = {
+        TITLE: "title", ARTIST: "artist", AUTHOR: "author", COMPOSER: "composer",
+        PERFORMER: "performer", LYRICIST: "lyricist", ALBUM: "album",
+        ALBUMARTIST: "album artist", "ALBUM ARTIST": "album artist", GENRE: "genre",
+        DATE: "date", YEAR: "year", TRACKNUMBER: "track", TRACKTOTAL: "tracks",
+        TOTALTRACKS: "tracks", DISCNUMBER: "disc", DISCTOTAL: "discs",
+        TOTALDISCS: "discs", ENCODER: "encoder", LANGUAGE: "language",
+        COPYRIGHT: "copyright", COMMENT: "comment", DESCRIPTION: "description"
+    };
+    var offset = 0, fields = [], remaining = 1200;
+
+    function readLength() {
+        if (offset + 4 > bytes.length) return -1;
+        var length = bytes[offset] + bytes[offset + 1] * 256 +
+            bytes[offset + 2] * 65536 + bytes[offset + 3] * 16777216;
+        offset += 4;
+        return length;
+    }
+
+    var vendorSize = readLength();
+    if (vendorSize < 0 || vendorSize > bytes.length - offset) return [];
+    offset += vendorSize;
+    var count = readLength();
+    if (count < 0 || count > 256) return [];
+
+    for (var i = 0; i < count; i++) {
+        var length = readLength();
+        if (length < 0 || length > bytes.length - offset) return [];
+        var start = offset;
+        offset += length;
+        if (length > 1024 || remaining <= 0) continue;
+
+        // Decode after assembling the packet. Even a UTF-8 character may span pages.
+        var name = "";
+        while (start < offset && bytes[start] >= 32 && bytes[start] <= 125 && bytes[start] !== 61) {
+            name += String.fromCharCode(bytes[start++]);
+        }
+        name = name.toUpperCase();
+        if (start >= offset || bytes[start++] !== 61 || !labels.hasOwnProperty(name)) continue;
+
+        var encoded = "";
+        for (; start < offset; start++) {
+            encoded += "%" + (256 + bytes[start]).toString(16).slice(1);
+        }
+        try {
+            var value = decodeURIComponent(encoded).replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+            if (!value || value.length > 256 || value.length > remaining) continue;
+            var field = labels[name] + ": " + value;
+            fields.push(field);
+            remaining -= field.length;
+        } catch (error) {
+            // Invalid UTF-8 affects only this field.
+        }
+    }
+
+    // Only Vorbis packets have a framing bit. FLAC ends after the final comment.
+    if (framingBit && (offset >= bytes.length || !(bytes[offset] & 1))) return [];
+    if (!framingBit && offset !== bytes.length) return [];
+    return fields;
+}

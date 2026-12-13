@@ -1,0 +1,82 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KLEPS_SIDMON2
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var ord, spd0, smp, ofs, songlenlen, p = 0,
+        i = 0;
+    var t = 0,
+        trk, smpsz, smps, sz = -1;
+
+    function isSidMon2() {
+        //from https://github.com/neumatho/NostalgicPlayer/blob/main/Source/Agents/Players/SidMon20/SidMon20Worker.cs
+        if (X.Sz() < 0x5A) return false;
+        if (!X.c("'SIDMON II - THE MIDI VERSION'", 0x3A)) return false;
+        ord = X.U8(2) + 1;
+        spd0 = X.U8(3);
+        smp = X.U16(4, _BE);
+        ofs = 0x3A + X.U32(6, _BE);
+        songlenlen = X.U32(0xA, _BE);
+        ofs += songlenlen; //yes
+        if (ofs != 0x5A) return false;
+        p = 0x0E;
+        for (i = 0; i < 10; i++) {
+            t = X.U32(p, _BE);
+            if (t > 0x0FFFFF || !t) return false;
+            switch (i) {
+                case 0:
+                    var ordt = [ofs, t];
+                    break;
+                case 1:
+                    if (t != ordt[1]) return false;
+                    var notexpost = [ofs, t];
+                    break;
+                case 2:
+                    if (t != notexpost[1]) return false;
+                    break;
+                case 3:
+                    if (t % 32) return false;
+                    break;
+                case 7:
+                    if (t != smp) return false;
+                    var smpt = [ofs, t];
+                    break;
+                case 8:
+                    trk = t >> 1;
+                    break;
+                case 9:
+                    var trkt = [ofs, t];
+                    break;
+            }
+            p += 4;
+            ofs += t;
+            if (ofs > X.Sz()) return false
+        }
+        ofs = trkt[0] + trkt[1];
+        if (ofs & 1) ofs++;
+        smpsz = 0;
+        smps = [];
+        for (p = smpt[0]; p < smpt[0] + smpt[1]; p += 0x40) {
+            smpsz += X.U16(p + 4, _BE) << 1;
+            t = decAnsi(p + 0x20, 0x20, CPAmiga).trim();
+            if (t != "") smps.push(t)
+        }
+        sz = ofs + smpsz;
+        smp >>= 6;
+        return true
+    }
+    if (isSidMon2()) {
+        sName = "Michael Kleps's SIDMon II MIDI module (.SID2)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(X.SA(7, 0x20));
+            sOptionT(X.SA(0x27, 0x20), "in: ");
+            sOptionT(addEllipsis(smps.join(','), 0x100), 'smp/msg:"', '"');
+            sOption("trk:" + trk + " ord:" + ord + " smp:" + smp + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

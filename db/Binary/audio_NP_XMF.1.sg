@@ -1,0 +1,51 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Ports/LibXmp/Loaders/Xmf_Load.cs
+
+meta("audio", "Astroidea XMF module (.XMF)");
+
+function detect() {
+    // No text magic. Check the sequence, the full GUS sample directory and
+    // the combined pattern and sample size before reporting a module.
+    if (X.Sz() < 0x1103 + 385 || (X.U8(0) != 3 && X.U8(0) != 4)) return;
+    var channels = X.U8(0x1101) + 1, patterns = X.U8(0x1102) + 1;
+    var sampleData = 0x1103 + channels + 384 * channels * patterns;
+    if (channels > 64 || sampleData > X.Sz()) return;
+
+    var orders = 0;
+    for (; orders < 256; orders++) {
+        var index = X.U8(0x1001 + orders);
+        if (index == 255) break;
+        if (index >= patterns) return;
+    }
+    if (!orders) return;
+
+    var sampleBytes = 0, instruments = 0;
+    for (var p = 1; p < 0x1001; p += 16) {
+        var flags = X.U8(p + 13);
+        if ((flags & 0xE3) || (flags & 0x18) == 0x10) return;
+        // These are GUS addresses. The actual samples are stored sequentially.
+        var length = X.U24(p + 9, _LE) - X.U24(p + 6, _LE);
+        if (length < 0 || ((flags & 4) && (length & 1))) return;
+        var loopEnd = X.U24(p + 3, _LE);
+        if ((flags & 8) && !loopEnd) return;
+        if (loopEnd) {
+            var loopStart = X.U24(p, _LE);
+            if (loopStart >= length || loopStart > loopEnd || loopEnd > length) return;
+        }
+        if (length) {
+            if (X.U16(p + 14, _LE) < 100) return;
+            instruments++;
+            sampleBytes += length;
+            if (sampleData + sampleBytes > X.Sz()) return;
+        }
+    }
+    if (!instruments) return;
+
+    bDetected = true;
+    sVersion = X.U8(0) == 3 ? "type 3 (Imperium Galactica)" : "type 4";
+    if (X.isVerbose()) {
+        sOption("ch:" + channels + " orders:" + orders + " patterns:" + patterns +
+                " instruments:" + instruments);
+    }
+    return result();
+}

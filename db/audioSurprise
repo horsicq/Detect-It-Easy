@@ -1,0 +1,115 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for Surprise variants.
+function readAudioSurprise() {
+    var nV, p = 0,
+        i = 0,
+        inst, t = 0,
+        ptn, ord;
+    var rptn, lp, bpm, actch, trk, sz = -1,
+        sname;
+
+    function isSAdT() {
+        //the signature's good enough but there also are sanity checks
+        //ref https://github.com/adplug/adplug/blob/master/src/sa2.cpp
+        if (!X.c("'SAdT'") || !isWithin(nV = X.U8(4), 1, 9)) return false;
+        const hasArpList = 0x80,
+            hasV7Ptn = 0x40,
+            hasActCh = 0x20,
+            hasTrkOrd = 0x10,
+            hasArp = 8,
+            hasOldBPM = 4,
+            hasOldPtn = 2,
+            hasUnk127 = 1;
+        var notedis = 0,
+            fl;
+        switch (nV) {
+            case 1:
+                notedis = 0x18;
+                fl = hasUnk127 | hasOldPtn | hasOldBPM;
+                break;
+            case 2:
+                notedis = 0x18;
+                fl = hasOldPtn | hasOldBPM;
+                break;
+            case 3:
+                notedis = 0xC;
+                fl = hasOldPtn | hasOldBPM;
+                break;
+            case 4:
+                notedis = 0xC;
+                fl = hasArp | hasOldPtn | hasOldBPM;
+                break;
+            case 5:
+                notedis = 0xC; //fallthru
+            case 6:
+                fl = hasArp | hasArpList | hasOldPtn | hasOldBPM;
+                break;
+            case 7:
+                fl = hasArp | hasArpList | hasV7Ptn;
+                break;
+            case 8:
+                fl = hasArp | hasArpList | hasTrkOrd;
+                break;
+            case 9:
+                fl = hasArp | hasArpList | hasTrkOrd | hasActCh
+        }
+        p = 5 + 31 * (fl & hasArp ? 15 : 11);
+        for (i = 0, inst = []; i < 29; i++) {
+            if ((t = X.SC(p + 1, X.U8(p), 'CP437').trim()) != '') inst.push(t);
+            p += 0x11
+        }
+        p += 3;
+        var orderlist = X.readBytes(p, 128);
+        p += 128;
+        if (fl & hasUnk127) p += 0x7F;
+        if (!isWithin(ptn = X.U16(p), 1, 64)) return false;
+        p += 2;
+        if (!isWithin(ord = X.U8(p++), 1, 0x80)) return false;
+        for (i = rptn = 0; i < ord; i++)
+            if ((orderlist[i] + 1) > rptn) rptn = orderlist[i] + 1;
+        delete orderlist;
+        if (rptn > ptn || (lp = X.U8(p++)) >= ord) return false;
+        bpm = X.U16(p);
+        p += 2;
+        if (fl & hasOldBPM) bpm = bpm * 5 / 2;
+        if (fl & hasArpList) p += 0x200;
+        if (fl & hasTrkOrd) p += 9 * 0x40;
+        if (fl & hasActCh) {
+            actch = X.U16(p) << 16;
+            p += 2
+        } else actch = -1;
+        trk = 0;
+        if (fl & hasOldPtn)
+            while (trk < ptn && p < X.Sz()) {
+                p += 64 * 9 * 5;
+                trk++
+            }
+        else if (fl & hasV7Ptn)
+            while (trk < ptn && p < X.Sz()) {
+                p += 64 * 9 * 3;
+                trk++
+            }
+        else
+            while (trk < 64 * 9 && p < X.Sz()) {
+                p += 64 * 3;
+                trk++
+            }
+        sz = p;
+        return true
+    }
+    if (isSAdT()) {
+        if (nV < 8) sname = " module (.SAT)";
+        else sname = " 2 module (.SA2)";
+        sName = "Surprise! Productions' Surprise! AdLib Tracker " + sname; //fmt[SURPRISEPRODUCTIONS_ADLIBTRACKER]
+        sVersion = "v" + nV;
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(addEllipsis(inst.join(" "), 0xA0), 'ins/msg:"', '"');
+            sOption('bpm:' + bpm + (actch >= 0 ? 'ch:' + actch : '') +
+                ' ord:' + (lp ? lp + '-' : '') + ord + ' ptn:' + (rptn != ptn ? rptn + '/' : '') + ptn + (trk != ptn ?
+                    ' trk:' + trk : '') + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

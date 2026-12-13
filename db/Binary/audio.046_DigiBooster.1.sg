@@ -1,0 +1,51 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: APCTCP_DIGIBOOSTER_DIGI
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var nV, co, msg = "",
+        ch, ord, ptn, smp;
+    var ssz, i = 0,
+        slen, sz = -1;
+
+    if (X.c("'DIGI Booster module'00") && X.Sz() >= 0x624 && X.U8(0x19) &&
+        X.U8(0x19) <= 8 && X.U8(0x2F) <= 0x7F) {
+        audioModule.headerGroup = 1;
+        sName = "Andeas Magerl/APC&TCP's DigiBooster module (.DIGI)";
+        bDetected = 1;
+        nV = X.U8(0x18);
+        sVersion = "v" + (nV >> 4) + "." + (nV & 0xF);
+        co = X.U8(0x1A);
+        if (sVersion != X.SA(0x14, 4).toLowerCase()) sVersion += '/"' + X.SA(0x14, 4) + '"';
+        if (co) sVersion = sVersion.appendS("co.ptn", "/");
+        if (X.isVerbose()) {
+            sOptionT(decAnsi(0x262, 0x20, CPAmiga, true));
+            msg = [];
+            ch = X.U8(0x19);
+            ord = X.U8(0x2F) + 1;
+            ptn = X.U8(0x2E) + 1;
+            smp = ssz = 0;
+            for (i = 0; i < 31; i++) {
+                slen = X.U32(0xB0 + 4 * i, _BE);
+                if (slen) {
+                    smp++;
+                    ssz += slen
+                }
+            }
+            for (i = 0; i < 31; i++)
+                msg.push(decAnsi(0x282 + 0x1E * i, 0x1E, CPAmiga, true).trim());
+            sz = 0x624;
+            if (co)
+                for (i = 0; i < ptn && sz <= X.Sz(); i++) sz += 2 + X.U16(sz, _BE);
+            else sz += 0x100 * ptn * ch;
+            sz += ssz;
+            if (sz > X.Sz() && !X.isVerbose()) sVersion = sVersion.appendS("malformed!short", "/");
+            sOptionT(addEllipsis(msg.filter(funSampleName).join(" "), 0x100, 0xA0), 'by/msg: "', '"');
+            sOption("ord:" + ord + " ptn:" + ptn + " smp:" + smp + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,87 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: NINTENDO_SNESSPC700
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var id666inhdr, t = 0,
+        a = "",
+        c = "",
+        g, dumper, emu;
+    var preferBin, dumpdate, slen, lp, chnDis, bin, songlen;
+
+    if (X.c("'SNES-SPC700 Sound File Data'")) {
+        audioModule.headerGroup = 2;
+        // ref http://snesmusic.org/files/spc_file_format.txt   and snippets from
+        // http://www.alpha-ii.com/Source/SAmp310s.rar/snes/id666.cpp, .h
+        sName = "Nintendo SNES SPC chiptune (.SPC)";
+        bDetected = 1;
+        sVersion = "v0." + X.U8(0x24);
+        if (X.isVerbose()) {
+            id666inhdr = X.U8(0x23) == 0x1A;
+            t = "";
+            a = "";
+            c = "";
+            g = "";
+            dumper = "";
+            emu = "";
+            preferBin = false;
+            if (id666inhdr) {
+                t = X.SA(0x2E, 0x20);
+                g = X.SA(0x4E, 0x20);
+                dumper = X.SA(0x6E, 0x10);
+                dumpdate = X.SA(0x9E, 11);
+                emu = X.U8(0xD2);
+                if (emu >= 0x30 && emu <= 0x39)
+                    emu -= 0x30;
+                switch (emu) {
+                    case 1:
+                        emu = "ZSNES";
+                        break;
+                    case 2:
+                        emu = "Snes9x";
+                        break;
+                    case 3:
+                        emu = "ZST2SPC";
+                        break;
+                    case 4:
+                        emu = "ETC";
+                        break;
+                    case 5:
+                        emu = "SNEShout";
+                        break;
+                    case 6:
+                        emu = "ZSNESW";
+                        break;
+                    default:
+                        emu = ""
+                }
+                c = X.SA(0x7E, 0x20);
+                slen = X.SA(0xA9, 3);
+                lp = X.SA(0xAC, 4);
+                if ((slen + lp + dumpdate).length < 5) {
+                    chnDis = X.U8(0xD1);
+                    if (chnDis == 1 && emu == "") bin = true;
+                    else bin = preferBin;
+                } else if (/[0-9/]*/.test(slen + lp + dumpdate)) { //id666 text format
+                    songlen = Number(slen); //in seconds
+                    a = X.SA(0xB1, 0x20);
+                } else {
+                    bin = true;
+                    //check songlen bitness
+                    songlen = X.U8(0xA9) << 16 + X.U8(0xAA) << 8 + X.U8(0xAB); //in seconds
+                    a = X.SA(0xB0, 0x20);
+                }
+            } else
+                t = X.SA(0x30, 0x14);
+            sOptionT(t);
+            sOption(g, "for: ");
+            sOption(a, "by: ");
+            sOption(c);
+            if (emu != "") sVersion += " " + emu;
+        }
+    }
+    return audioModule.finish();
+}

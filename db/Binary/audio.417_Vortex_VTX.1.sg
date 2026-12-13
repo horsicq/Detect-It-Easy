@@ -1,0 +1,82 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: VSOFT_VORTEXPROJECT
+
+meta("audio", "");
+
+function detect() {
+    if (!X.isHeuristicScan() || audioModule.isCertificate()) return false;
+    var hdr, hasyear, yr, unpsz, chipfrq, intfrq, sname;
+    var sversion, p = 0,
+        t = 0,
+        a = "",
+        pr, tn, c = "";
+    var loop;
+
+    function isVortex1() {
+        //ref https://ay.strangled.net/Ay_Emul30alpha11.src.7z / Formats.pas
+        // & https://f.rdw.se/AY-3-8910-datasheet.pdf
+        hdr = X.SA(0, 2);
+        if (['AY', 'YM', 'ay', 'ym'].indexOf(hdr) < 0 || X.U8(2) > 6) return false;
+        hasyear = ['AY', 'YM'].indexOf(hdr) < 0;
+        yr = 0;
+        if (hasyear) {
+            yr = X.U16(0xA, _LE);
+            if (yr && (yr < 1980 || yr > 2050)) return false;
+        }
+        unpsz = X.U32(hasyear ? 0xC : 0xA, _LE);
+        if (unpsz < 2 || unpsz > 0xA00000) return false; // maxsize set a bit up from enlight '97 megamix.vtx
+        chipfrq = X.U32(5, _LE);
+        if (chipfrq < 800000 || chipfrq > 4000000) return false; //2M would be ok
+        intfrq = X.U8(9);
+        return true
+    }
+    if (isVortex1()) {
+        sname = "Roman Ŝerbakov/V_Soft Vortex Project chiptune (.VTX)";
+        // surname romanised according as per ISO 9
+        if (!X.U8(2)) sversion = "1ch";
+        else sversion = "2ch";
+        switch (hdr) {
+            case 'AY':
+            case 'ay':
+                sversion += " AY-3-8910/12";
+                break;
+            case 'YM':
+            case 'ym':
+                sversion += " YM2149";
+                break;
+            default:
+                sversion += " unk.chip" // never reached
+        }
+        if (X.isVerbose()) {
+            p = hasyear ? 0x10 : 0x0E;
+            t = X.SC(p, Math.min(256, X.Sz() - p), 'CP1251');
+            sOptionT(t);
+            p += t.length + 1;
+            a = X.SC(p, Math.min(256, X.Sz() - p), 'CP1251');
+            sOptionT(a, "by:");
+            p += a.length + 1;
+            if (hasyear) {
+                if (yr) sOption(yr, "'");
+                pr = X.SC(p, Math.min(256, X.Sz() - p), 'CP1251');
+                p += pr.length + 1;
+                sOptionT(pr, "for:");
+                tn = X.SA(p, Math.min(256, X.Sz() - p));
+                sOptionT(tn, "in:");
+                p += tn.length + 1;
+                c = X.SA(p, Math.min(256, X.Sz() - p));
+                sOptionT(c); //p+=c.length+1;
+            }
+            sOption((X.U8(2) & 7).toString(2).padStart(3, '0'), "mode:");
+            sOption(chipfrq, "chip freq:", "Hz");
+            sOption(intfrq, "int.freq:", "kHz")
+            t = Util.div64(unpsz, intfrq * 14);
+            sOption("time:" + secondsToTimeStr(t));
+            loop = X.U16(3, _LE);
+            if (loop) sOption(loop, "loop:");
+        }
+        _setResult("~audio", sname, sversion, sOptions);
+        sOptions = ""
+    }
+    return result();
+}

@@ -1,0 +1,66 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: HELLSTROM_SBSTUDIO_PAC
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var t = 0,
+        p = 0,
+        sz = -1,
+        title = "",
+        tracker, bad, end;
+    var trk, ord, ptn, spd0, bpm0, smp, hkhd;
+    var hksz;
+
+    if (X.c("'PACG'........'PAIN'") && (t = X.fSig(0xC, 0x100, "'SOIN'") + 8) > 0x10 && X.U16(t + 2) &&
+        X.U8(t + 4) && X.c("4005", t + 5) && X.U32(4) + 8 <= X.Sz()) {
+        audioModule.headerGroup = 2;
+        //ref http://hackipedia.org/browse.cgi/File%20formats/Music%20tracker/PAC%2c%20SBStudio%20II/SBStudio%20II%20by%20Henning%20Hellstrom%20v1%2e04%20%281994%29%2etxt
+        sName = "Henning Hellström's SBStudio II module (.PAC)";
+        bDetected = 1;
+        p = 8;
+        sz = p + X.U32(4);
+        title = tracker = bad = '';
+        end = trk = ord = ptn = spd0 = bpm0 = smp = 0;
+        while (p < X.Sz()) {
+            hkhd = X.SA(p, 4);
+            if (charStat(hkhd).indexOf('allasc') < 0) break;
+            hksz = X.U32(p + 4);
+            p += 0x08; //chunk header = 4xfourcc + 4xsize
+            switch (hkhd) {
+                case "SND ":
+                    smp++;
+                    break;
+                case "SOIN":
+                    spd0 = X.U8(p);
+                    bpm0 = X.U8(p + 1);
+                    ptn = X.U16(p + 2);
+                    trk = X.U8(p + 4);
+                    break;
+                case "SONA":
+                    title = X.SC(p, hksz, 'CP850');
+                    break;
+                case "SOOR":
+                    ord = hksz >> 1;
+                    break;
+                case "PAOR":
+                    tracker = X.SC(p, hksz, 'CP850');
+                    break;
+                case "END ":
+                    end = 1;
+                    break
+            }
+            p += hksz;
+            if (end) break
+        }
+        if (bad != '') sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            sOptionT(title);
+            sOption(tracker, 'in: ');
+            sOption('trk:' + trk + ' ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(X.U32(4) + 8))
+        }
+    }
+    return audioModule.finish();
+}

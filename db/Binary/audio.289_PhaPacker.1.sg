@@ -1,0 +1,65 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: AZATOTH_PHAPACKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var ins, smp, olds, p = 0,
+        ssz, sofs, ptn;
+    var t = 0,
+        ord, i = 0,
+        sz = -1;
+
+    function isPha() {
+        // ref http://asle.free.fr/prowiz/prowiz.src.zip / r/pha.c
+        if (X.Sz() < 0x3C0 || !X.c("000003C0", 8)) return;
+        //!(X.U8(0) < 0x30 && isWithin(X.U8(2), 0x60,0x80) && X.U8(3) <= 0x40 && X.U8(4) < 0x10 && X.c("00400600", 0x1B6)
+        ins = 0;
+        smp = [];
+        var allsmpsz = olds = 0;
+        for (p = 0; p < 0x1B2; p += 14) {
+            if (X.U8(p + 3) > 0x40 || (ssz = X.U16(p, _BE)) < X.U16(p + 4, _BE)) return; //vol > 64, smpsz < lpstart
+            if (!isWithin(sofs = X.U32(p + 8, _BE), 0x3C0, X.Sz()) || sofs % 2) return; // smpp
+            allsmpsz += ssz << 1;
+            if (X.U16(p, _BE)) ins++;
+            if (!smp.includes(sofs)) smp.push(sofs);
+            if (p && Math.abs(sofs - olds) > 2) return;
+            olds = sofs + (ssz << 1)
+        }
+        smp = smp.length;
+        if (!isWithin(allsmpsz, 3, 31 * 65535)) return;
+        var ptnM = 0,
+            ptnm = 0xFFFFFFFF;
+        ptn = [];
+        for (p = 0x1C0; p < 0x3C0; p += 4) {
+            t = X.U32(p, _BE);
+            if (t + 2 < allsmpsz + 0x3C0 || t > X.Sz()) return;
+            ptnM = Math.max(ptnM, t);
+            ptnm = Math.min(ptnm, t);
+            if (!ptn.includes(t)) ptn.push(t);
+        }
+        if (ptnm % 2 || Math.abs(0x3C0 + allsmpsz - ptnm) > 2) return;
+        for (ord = 127, p = 0x3B8; p > 0x1C0; p -= 4, ord--)
+            if (X.U32(p, _BE) != t) break;
+            else t = X.U32(p, _BE);
+        ptn = ptn.length;
+        p = ptnM;
+        for (i = 0; i < 0x100; i++)
+            if (X.U8(p) >= 0xC0) {
+                i += 254 - X.U8(p + 1);
+                p += 2
+            } else p += 4;
+        sz = p;
+        return true
+    }
+    if (isPha()) {
+        sName = "Azatoth/Phenomena's Pha Packer module (.PHA)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOption('ord:' + ord + ' ptn:' + ptn + ' ins:' + ins + ' smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

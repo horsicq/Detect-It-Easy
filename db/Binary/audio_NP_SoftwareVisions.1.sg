@@ -1,0 +1,37 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Ports/LibXmp/Loaders/Mod_Load.cs
+
+meta("audio", "Software Visions DMF module (.DMF)");
+
+function detect() {
+    // This variant swaps each pair of bytes in the header and first pattern.
+    if (X.Sz() < 2108 || !X.c("'.M.K'", 1080)) return;
+    var orders = X.U8(951);
+    if (!orders || orders > 128) return;
+
+    var samples = 0;
+    for (var p = 20; p < 950; p += 30) {
+        if (X.U8(p + 24) > 64 || X.U8(p + 25) > 15) return;
+        samples += 2 * X.U16(p + 22, _LE);
+    }
+    var patterns = 0;
+    for (var i = 0; i < orders; i++) {
+        var index = X.U8(952 + (i ^ 1));
+        if (index >= 128) return;
+        patterns = Math.max(patterns, index + 1);
+    }
+    if (1084 + 1024 * patterns + samples > X.Sz()) return;
+
+    bDetected = true;
+    if (X.isVerbose()) {
+        var title = "";
+        for (var j = 0; j < 20; j++) {
+            var code = X.U8(j ^ 1);
+            if (code < 32 || code > 126) break;
+            title += String.fromCharCode(code);
+        }
+        sOptionT(title, "title: ");
+        sOption("ch:4 orders:" + orders + " patterns:" + patterns);
+    }
+    return result();
+}

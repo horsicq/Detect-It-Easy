@@ -1,0 +1,37 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/ZenPackerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "Zen Packer module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 514) return "";
+    var base = X.U32(0, _BE);
+    var patterns = X.U8(4) + 1;
+    var orders = X.U8(5);
+    if (!orders || orders > 127 || patterns > 64 || base % 2 || base > 0x200000) return "";
+    if (X.U32(14, _BE) != base + orders * 4 + 4) return "";
+    var previous = 0;
+    var bytes = 0;
+    for (var p = 6; p < 502; p += 16) {
+        var size = X.U16(p + 4, _BE);
+        var address = X.U32(p + 8, _BE);
+        if (X.U16(p, _BE) % 72 || X.U16(p + 2, _BE) > 64 || size >= 32768) return "";
+        if (!size && X.U16(p + 6, _BE) != 1) return "";
+        if (address < previous || address > X.U32(p + 12, _BE)) return "";
+        previous = address;
+        bytes += size * 2;
+    }
+    if (!bytes || bytes + 510 + orders * 4 > X.Sz()) return "";
+    var end = X.fSig(502, Math.min(0x200000, X.Sz() - 502 - bytes), "FFFFFFFF");
+    if (end < 506 + orders * 4 || end % 2 || X.U32(end - orders * 4 - 4, _BE) != 0xff000000) return "";
+    var last = -1;
+    for (p = 502; p < end - orders * 4; p += 4) {
+        var line = X.U8(p);
+        if (line == 255) return npInfo(-1, orders, patterns, bytes);
+        if (line <= last) return "";
+        last = line;
+    }
+    return "";
+}

@@ -1,0 +1,52 @@
+// Detect It Easy: IFF sampled audio
+// Authors: Kaens (TG @kaens), KDSS-Research
+// https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf
+function detectIffAudio(kind) {
+    if (X.Sz() < 12 || !X.c("'FORM'") || X.SA(8, 4) !== kind) return false;
+    var limit = X.U32(4, _BE) + 8;
+    var end = Math.min(limit, X.Sz());
+    var voice = kind === "8SVX";
+    var header = false, sound = false;
+    var channels = 0, rate = 0, frames = 0, bits = 0, codec = "";
+    var fields = [], labels = { NAME: "title", AUTH: "author", ANNO: "annotation", "(c) ": "copyright" };
+    for (var pos = 12, i = 0; pos + 8 <= end && i < 4096; i++) {
+        var tag = X.SA(pos, 4), size = X.U32(pos + 4, _BE);
+        pos += 8;
+        if (size > end - pos) break;
+        if (!voice && tag === "COMM" && size >= 18) {
+            header = true;
+            channels = X.U16(pos, _BE);
+            frames = X.U32(pos + 2, _BE);
+            bits = X.U16(pos + 6, _BE);
+            rate = readFloat80(pos + 8, _BE);
+            if (kind === "AIFC" && size >= 22) codec = X.SA(pos + 18, 4);
+        } else if (voice && tag === "VHDR" && size >= 20) {
+            header = true;
+            rate = X.U16(pos + 12, _BE);
+            bits = 8;
+        } else if (tag === (voice ? "BODY" : "SSND")) {
+            sound = true;
+        } else if (X.isVerbose() && labels.hasOwnProperty(tag) && fields.length < 16 && size) {
+            var text = X.SA(pos, Math.min(256, size)).replace(/\x00+$/, "").trim();
+            if (text) fields.push(labels[tag] + ": " + text);
+        }
+        pos += size + (size & 1);
+    }
+    if (!header || !sound) return false;
+    bDetected = true;
+    if (X.isVerbose()) {
+        for (var j = 0; j < fields.length; j++) sOption(fields[j]);
+        if (channels) sOption(channels, "ch:");
+        if (rate > 0 && isFinite(rate)) {
+            sOption(Math.round(rate) + "Hz", "s/r:");
+            if (frames) {
+                var duration = audioDurationMs(frames / rate * 1000);
+                if (duration) sOption(duration, "duration (calculated): ");
+            }
+        }
+        if (bits) sOption(bits, "bits:");
+        if (codec) sOption(codec, "codec:");
+        sOption(outSz(limit), "sz:");
+    }
+    return result();
+}

@@ -1,0 +1,73 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: MARKII_SOUNDSYSTEM_MK2
+
+meta("audio", "");
+
+function detect() {
+    if (audioModule.isCertificate()) return false;
+    var p = 0,
+        i = 0,
+        t = 0,
+        a3, d5, a5, sname;
+
+    function isMkII() {
+        //ref reversing of the eagleplayer
+        // & http://old.exotica.org.uk/tunes/formats/mk2/mk2_v1.zip
+        if (!X.c("41FA", 4) || X.Sz() < 0x500) return false;
+        //if(X.fSig(0x200,0x200,"'.ZADS89.'")>=0) ← Some zero-fill it--not used by the replayer
+        p = 8;
+        i = 0x120;
+        do {
+            t = X.c("E742", p);
+            p += 2;
+            if (t) break;
+            i--
+        } while (i);
+        if (!i) return false;
+        do {
+            t = X.c("41FA", p);
+            p += 2;
+            if (t) break;
+            i--
+        } while (i);
+        if (!i) return false;
+        //_log("mkII 41FA search: i="+i+" @"+p)
+        a3 = p;
+        p += X.I16(p, _BE); //p goes to sampleinfo
+        d5 = X.I16(a3 + 2, _BE); //d5 is maybe (or not) "move.w (a0+d2+?), (a3+?)"
+        i = 0x18;
+        do {
+            t = X.c("D1FA", a3);
+            a3 += 2;
+            if (t) break;
+            i--
+        } while (i);
+        //_log("mkII D1FA search: i="+i+" @"+a3)
+        if (!i) {
+            if (d5 == 0x3770) return false;
+            d5 = 0;
+            a5 = a3 - 0x1C;
+            i = 0x10;
+        } else {
+            a5 = a3;
+            a3 += X.I16(a3, _BE)
+        }
+        //_log("mkII: 3770 and a5 + a3skip")
+        do {
+            t = X.c("41FA", a5);
+            a5 -= 2;
+            if (t) break;
+            i--
+        } while (i);
+        //_log("mkII: 5, i="+i+" @"+Hex(a5))
+        return i
+    }
+    if (isMkII()) {
+        //DZ and MkII may detect some modules together, meaning a player of either format will play them
+        sname = "Darius 'Mark II' Zendeh's Mark II Sound System module (.MK2)";
+        _setResult("audio", sname, "", "");
+        audioModule.markII = true;
+    }
+    return result();
+}

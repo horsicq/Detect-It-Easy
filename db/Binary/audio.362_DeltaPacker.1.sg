@@ -1,0 +1,52 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: TRONIC_DELTAPACKER
+// Layout reference: NostalgicPlayer / ModuleConverter / DeltaPackerFormat.cs
+meta("audio", "Tronic Delta Packer module (.DP)");
+
+function detect() {
+    if (!audioModule.eligible() || X.Sz() < 16) return false;
+    var limit = X.Sz(), trackEnd = 16;
+    for (var voice = 0; voice < 4; voice++) {
+        var restart = X.U16(voice * 4, _BE);
+        var length = X.U16(voice * 4 + 2, _BE);
+        if (restart >= length || (restart | length) & 1) return false;
+        trackEnd += length;
+    }
+    if (trackEnd + 4 > limit) return false;
+    var arpeggios = X.U16(trackEnd, _BE);
+    if (!arpeggios || arpeggios > 1024 || arpeggios % 16) return false;
+    var pos = trackEnd + 2 + arpeggios;
+    if (pos + 4 > limit) return false;
+
+    // Instrument offsets address fixed-size records. Repeated offsets are valid.
+    var size = X.U16(pos, _BE);
+    if (!size || size > 254 || size % 2 || pos + size + 2 > limit) return false;
+    var last = X.U16(pos + size, _BE);
+    if (last > 127 * 88 || last % 88) return false;
+    for (var i = 2; i < size; i += 2) {
+        var offset = X.U16(pos + i, _BE);
+        if (offset > last || offset % 88) return false;
+    }
+
+    pos += 2 + size + last + 88;
+    if (pos + 4 > limit) return false;
+    var table = X.U16(pos, _BE);
+    if (!table || table % 2 || pos + table + 4 > limit) return false;
+    var waves = X.U16(pos + 2 + table, _BE);
+    for (i = 2; i <= table; i += 2) {
+        offset = X.U16(pos + i, _BE);
+        if (offset % 2 || offset > waves) return false;
+    }
+    pos += 4 + table + waves;
+    if (pos + 4 > limit) return false;
+    var blocks = X.U32(pos, _BE);
+    if (!blocks || blocks % 64 || pos + 4 + blocks + 32 > limit) return false;
+    for (i = 16; i < trackEnd; i += 2) {
+        if (X.U8(i) >= blocks / 64) return false;
+    }
+    bDetected = true;
+    sOption("in:TronicTracker(?)");
+    if (X.isVerbose()) sOption("ch:4 blocks:" + blocks / 64 + " ins:" + size / 2 + " waves:" + table / 2);
+    return audioModule.finish();
+}

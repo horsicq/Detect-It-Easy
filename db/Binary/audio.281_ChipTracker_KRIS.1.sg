@@ -1,0 +1,64 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: WOMBELL_CHIPTRACKER_KRIS
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var ord, loop, p = 0,
+        ib, smp, synwf, smps;
+    var t = 0,
+        ptn, sz = -1;
+
+    function isKRIS() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/ChipTracker/ChipTracker_v3.asm
+        // & https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_kris.cpp
+        if (X.Sz() < 0x7C0 + 0x100 || !X.c("'KRIS'", 0x3B8)) return false;
+        ord = X.U8(0x3BC);
+        if (ord > 0x80) return false;
+        loop = X.U8(0x3BD);
+        if (loop > 0x7F || (loop < 0x7F && loop >= ord)) return false;
+        const ibtrsh = 40; //typical threshold for invalid bytes (in samples); _FRAGILE is 1
+        p = 0x16;
+        var totalsmpsz = ib = 0;
+        smp = synwf = 0;
+        smps = [];
+        for (var i = 0; i < 31; p += 0x1E, ++i)
+            if (!X.U8(p)) {
+                var maxwf = Math.max(X.U8(p + 1), X.U8(p + 5), X.U8(p + 10), X.U8(p + 19));
+                if (maxwf && maxwf >= synwf) synwf = maxwf + 1;
+            } else {
+                t = X.SC(p, 20, "IBM850").trim();
+                if (t != "" && t != "\x01") smps.push(t);
+                var ssz = X.U16(p + 0x16, _BE) * 2; //length
+                totalsmpsz += ssz;
+                var sft = X.U8(p + 0x18);
+                if (sft & 0xF0) ib++; //finetune <= 15
+                var svol = X.U8(p + 0x19);
+                if (svol > 0x40) ib++; //volume <= 64
+                if (X.U16(p + 0x1A, _BE) * 2 > ssz) ib++;
+                if (ib > ibtrsh) return false;
+                smp++
+            }
+        ptn = 0;
+        p = 0x3BE;
+        ord = X.U8(0x3BC);
+        for (i = 0; i < (ord << 2); i++, p += 2)
+            if (ptn < X.U8(p)) ptn = X.U8(p);
+        ptn++;
+        sz = 0x7C0 + (synwf << 6) + (ptn << 8) + totalsmpsz;
+        return true;
+    }
+    if (isKRIS()) {
+        sName = "Krister Wombell's ChipTracker module (.KRIS,.MOD)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOption(X.SA(0, 16));
+            sOptionT(addEllipsis(smps.join(" "), 200), 'smp/msg:\"', '"');
+            sOption('ord:' + (loop && loop < 0x7F ? loop + '-' : '') + ord + ' ptn:' + ptn + ' smp:' + smp + (synwf ? ' synwf:' +
+                synwf : '') + ' sz:' + outSz(sz));
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,916 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for ImpulseTracker variants.
+function readAudioImpulseTracker(firstVariant) {
+    var type, ord, ins, smp, ptn, cwtv, cmwt;
+    var flags, special, gvol, mvol, spd0, tmp0, sep;
+    var msglen, msgofs, bad, pwd, nreserved, sreserved, tracker;
+    var auth, mVlsw, mVcw, sV, ch, cord, sz = -1;
+    var chnm, insnlst, smpnlst, p = 0,
+        charset, extsmp, i = 0;
+    var o, minp, q, hasPluginChunks, hasMPTM, hkhd, hksz;
+    var Ss, maxsmpofs, S, ucsz, bit_buf, cend, readdef;
+    var fetchA, lowerB, upperB, defW, csz, clen, topbit;
+    var it, tunings, l = 0,
+        posstart, h, flagbyte, hd;
+    var idbytes, twochar, hsz, fes, hasstartpos, hassz, hasid;
+    var hasdesc, hasmap, entries, rposMapBegin, isCompatX;
+
+    function isIT() {
+        //from https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_it.cpp et al.
+        // Now, this detection is TOO MUCH
+        // I'm still going to do as much as I can, but people should have a choice to live without most of it :D
+        // Which is to say, do NOT use deepscan unless you need calcsize
+        var t = 0;
+        if (X.c("'IMPM'")) type = "it";
+        else if (X.c("'tpm.'")) type = "mpt";
+        else return false;
+        ord = X.U16(0x20, _LE);
+        if (!ord) t++;
+        ins = X.U16(0x22, _LE);
+        if (ins > 0x63) t++;
+        smp = X.U16(0x24, _LE);
+        if (smp > 255) t++;
+        ptn = X.U16(0x26, _LE);
+        if (!ptn && !X.isHeuristicScan()) t++;
+        if (X.Sz() < 0xC0 + 4 * (ins + smp + ptn)) return false; //itfileheader size
+        cwtv /*make*/ = X.U16(0x28, _LE);
+        cmwt /*compat*/ = X.U16(0x2A, _LE);
+        flags = X.U16(0x2C, _LE);
+        special = X.U16(0x2E, _LE);
+        gvol = X.U8(0x30);
+        if (gvol > 0x80) t++;
+        mvol = X.U8(0x31);
+        if (mvol > 0x80) t++;
+        spd0 = X.U8(0x32);
+        if (!spd0) t++;
+        tmp0 = X.U8(0x33);
+        if (tmp0 < 31) t++;
+        sep = X.U8(0x34);
+        if (sep > 0x80) t++;
+        msglen = X.U16(0x36, _LE);
+        msgofs = X.U32(0x38, _LE);
+        if (msgofs + msglen > X.Sz()) t++;
+        if (t > 2) return false;
+        bad = "";
+        if (t) bad = bad.addIfNone("!badinitinfo");
+        pwd = X.U8(0x35);
+        nreserved = X.U32(0x3C, _LE);
+        sreserved = X.SA(0x3C, 4);
+        tracker = auth = "";
+        mVlsw = mVcw = sV = "?";
+        ch = 1;
+        cord = 0;
+        sz = -1;
+        var mptp = 0,
+            lastsmpofs = 0;
+        // Modern MPTM shares the IT header. Verify the pointed-to footer in either scan mode.
+        if (type === "it" && cwtv > 0x888 && cwtv <= 0xFFF) {
+            var footer = X.U32(X.Sz() - 4, _LE);
+            if (footer >= 0x100 && footer + 8 <= X.Sz() - 4 && X.c("'228'04'mptm'", footer)) type = "mpt";
+        }
+        chnm = [];
+        insnlst = [];
+        smpnlst = [];
+        if (X.isDeepScan()) {
+            //The DeepScan part of the crazily complex Impulse Tracker/MPTM detection
+            //Would be much easier if we didn't have to calculate the size! But we do, so there we go.
+            const ITSampleSz = 0x50,
+                ITHistorySz = 8,
+                verLoadLimit = 0x1000;
+            const sEmbedMsg = 1,
+                sEditHistory = 2,
+                sEmbedPtnHL = 4,
+                sEmbedMIDIC = 8;
+            const fEmbedMIDIC = 0x80,
+                fEFR = 0x1000;
+            var interpretModPlugMade = false;
+            var FFchnpan = X.fSig(0x40, 0x40, "FF") >= 0;
+            var mptV = 0;
+
+            function itV(v) {
+                return v.slice(0, 1) + '.' + v.slice(1, 3) + '.' + v.slice(3, 5) + '.' + v.slice(5, 7)
+            }
+
+            //TODO this↓ part is not ripper-friendly but thankfully also likely unnecessary:
+            if (X.c("'tpm.'")) {
+                type = "mpt";
+                p = X.Sz() - 4;
+                mptp = X.U32(p, _LE);
+                if (X.c("'228'04'mptm'", mptp)) sz = X.Sz();
+                else mptp = 0;
+            } else {
+                if (0x888 < cwtv && cwtv <= 0xFFF) {
+                    p = X.Sz() - 4;
+                    mptp = X.U32(p, _LE);
+                    if (0x100 <= mptp && mptp + 8 <= X.Sz() - 4)
+                        if (X.c("'228'04'mptm'", mptp)) {
+                            type = "mpt";
+                            sz = X.Sz();
+                            if (cwtv >= verLoadLimit) {
+                                sV = "future";
+                                charset = "UTF8";
+                                extsmp = 0;
+                                return true
+                            }
+                        } else mptp = 0;
+                    //if the above fails, there's a near-zero chance the ords will be misread and everything goes oof
+                    //that's expected behaviour, as the v1.17.02.46 format was experimental :)
+                }
+                //detecting made-with, part 1 of 3496987
+                if (type === "it") {
+                    if ((cwtv & 0xF000) === 0x5000) {
+                        mptV = (cwtv & 0xFFF) << 16;
+                        if (X.c("'OMPT'", 0x3C)) interpretModPlugMade = true;
+                        else if (mptV >= 0x01290000) mptV |= nreserved & 0xFFFF;
+                        mVlsw = itV(mptV.toString(16).toUpperCase().padStart(7, '0'));
+                    } else if (cwtv === 0x888 || cmwt === 0x888) {
+                        interpretModPlugMade = true;
+                        mVlsw = "1.17.00.00";
+                    } else if (cwtv === 0x214 && cmwt === 0x202 && !nreserved) {
+                        mVlsw = "1.09.00.00";
+                        tracker = "ModPlug Tracker b3.2 - 1.09";
+                        interpretModPlugMade = true
+                    } else if (cwtv === 0x300 && cmwt === 0x300 && !nreserved &&
+                        ord === 256 && sep === 128 && !pwd) {
+                        mVlsw = "1.17.02.20";
+                        interpretModPlugMade = true
+                    }
+                }
+            }
+            var b32ord = -1,
+                lastord = 0;
+            // 32bit orders: a deprecated format. OpenMPT 1.17.02.46 - 1.17.02.48.
+            if (type === "mpt" && 0x88A < cwtv && cwtv <= 0x88D) {
+                p = 0xC0;
+                if (X.U16(p, _LE)) return false;
+                p += 2;
+                b32ord = X.U32(p, _LE);
+                p += 4;
+                if (b32ord > 256 || X.Sz() < p + b32ord * 4) return false
+            } else p = 0xC0;
+            if (b32ord >= 0) ord = b32ord;
+            for (i = 0; i < ord; i++)
+                if (b32ord < 0) {
+                    o = X.U8(p++);
+                    if (o === 0xFE) lastord = 0xFFFE;
+                    else {
+                        cord++;
+                        if (o === 0xFF) lastord = 0xFFFF
+                    }
+                }
+            else {
+                o = X.U32(p, _LE);
+                p += 4;
+                lastord = o;
+                cord++
+            }
+
+            //_log("read pointers & find the smallest @"+Hex(p));
+            //TODO maybe, at some point in the future, autodetect b32ord
+            //by making sure these pointers actually lead to intended things, and trying the b32 way if not
+            minp = 0xFFFFFFFF;
+            var insp = [];
+            for (i = 0; i < ins; i++) {
+                t = X.U32(p, _LE);
+                p += 4;
+                if (t <= p || t > X.Sz()) return false;
+                q = X.readBytes(t + 0x20, 0x1A, true);
+                q = decEncoding(q, CP437, false).trim();
+                if (q != "") insnlst.push(q);
+                if (sz < t) sz = t;
+                if (t && t < minp) minp = t;
+                insp.push(t)
+            }
+            var smpp = [];
+            for (i = 0; i < smp; i++) {
+                t = X.U32(p, _LE);
+                p += 4;
+                if (t > X.Sz()) bad = bad.addIfNone("!short");
+                q = X.readBytes(t + 0x14, 0x1A, true);
+                q = decEncoding(q, CP437, false).trim();
+                if (q != "") smpnlst.push(q);
+                if (sz < t) sz = t;
+                if (t && t < minp) minp = t;
+                smpp.push(t)
+            }
+            var ptnp = [];
+            for (i = 0; i < ptn; i++) {
+                t = X.U32(p, _LE);
+                p += 4;
+                if ((t > 0x1E && t <= p) || t > X.Sz()) return false;
+                if (sz < t) sz = t;
+                if (t && t < minp) minp = t;
+                ptnp.push(t)
+            }
+            if (special & sEmbedMsg) {
+                minp = Math.min(minp, msgofs);
+                if (sz < msgofs + msglen) sz = msgofs + msglen
+            }
+            var possiblyUNMO3 = cmwt === 0x214 && (!cwtv || cwtv === 0x214) &&
+                !X.U16(0x1E) && !pwd && !nreserved && !(flags & 0xC0);
+            if (possiblyUNMO3 && !ins && smp && p + 4 * smpp.length + 2 <= minp) {
+                var oldUNMO3 = true;
+                for (i = 0; i < smp; i++)
+                    if (X.U32(p)) {
+                        oldUNMO3 = false;
+                        p -= i * 4;
+                        break
+                    } else p += 4;
+                if (oldUNMO3) tracker = "UNMO3 <= v2.4";
+            }
+            if (possiblyUNMO3 && !cwtv) tracker = "UNMO3 v0/1";
+            if (special & sEditHistory) {
+                //is edit history stored?
+                var nflt = X.U16(p);
+                if (X.Sz() > p + nflt * 8 && p + nflt * 8 <= minp) {
+                    p += 2 + nflt * 8;
+                    if (possiblyUNMO3 && !nflt)
+                        if (special & sEmbedPtnHL) tracker = "UNMO3 <= 2.4.0.1";
+                        else tracker = "UNMO3"
+                }
+            } else if (possiblyUNMO3 && special <= 1 && !X.U16(p)) {
+                tracker = "UNMO3 <= 2.4";
+                p += 2
+            }
+            var hasMIDIC = (flags & fEmbedMIDIC) || (special & sEmbedMIDIC),
+                u = 0;
+            if (hasMIDIC) p += 0x1320;
+            if (p > X.Sz()) return false;
+            //_log("chunks expected @"+Hex(p));
+            var isBeroTracker = hasPluginChunks = hasMPTM = false;
+            while (p + 9 < X.Sz()) {
+                hkhd = X.SA(p, 4);
+                hksz = X.U32(p + 4, _LE);
+                //_log(hkhd+":"+Hex(p));
+                if (hkhd === "MODU") isBeroTracker = true;
+                else if (hkhd === "CNAM") {
+                    ch = hksz / 20;
+                    u = p + 8;
+                    hasMPTM = true;
+                    for (i = 0; i < ch; i++) {
+                        t = X.SA(u, 20).trim();
+                        u += 20;
+                        if (t != "") chnm.push(t);
+                    }
+                } else if (hkhd === "PNAM") hasMPTM = true;
+                else if (hkhd === "CHFX" || /F[X0-9]\d\d/.test(hkhd)) hasPluginChunks = true;
+                if (["IMPI", "IMPS", "XTPM", "STPM"].indexOf(hkhd) >= 0 ||
+                    p + 8 + hksz > X.Sz() || p >= msgofs)
+                    break;
+                //PNAM may have fun info but that's for when someone feels less tedium otherwise
+                else p += 8 + hksz
+            }
+            if (cwtv === 0x217 && cmwt === 0x200 && !nreserved && !isBeroTracker) {
+                if (hasMPTM || (ord > 0 && lastord == 0xFFFF) || FFchnpan) {
+                    mVlsw = "1.16.00.00";
+                    tracker = "ModPlug Tracker 1.09-16";
+                } else {
+                    mVlsw = "1.17.00.00";
+                    tracker = "OpenMPT 1.17 (compat.export)";
+                }
+                interpretModPlugMade = true
+            }
+
+            var lastsmpofs = (smp > 0 ? smpp[smp - 1] + ITSampleSz : p);
+            var lastsmpco = false;
+
+            // Deriving the size of just the last sample (it might already be tasking indeed)
+            const /*for IT sample flags*/ s16b = 2,
+                sSt = 4,
+                sCo = 8;
+            const /*for cvt flags*/ cSS = 1,
+                cBE = 2,
+                cD = 4,
+                cTo16 = 8,
+                cOPL = 0x40,
+                cExt = 0x80,
+                cPCM = 0xFF;
+            //Possible codec values:
+            //"sPCM" "uPCM" "dPCM" "fPCM" "IT214" "IT215" "AMS" "DMF" "MDL" "8d16"
+            //"ADPCM" "MT2" "fPCM15" "fPCM23" "fPCMn" "sPCMn" "uLaw" "aLaw"
+            extsmp = [];
+            var possibleXMconv = false;
+            Ss = []; //for gathering all info
+            maxsmpofs = -1;
+            for (i = 0; i < smp; i++) {
+                if (!smpp[i]) continue;
+                if (smpp[i] > X.Sz()) {
+                    bad = bad.addIfNone("!short");
+                    continue
+                }
+                if (!X.c("'IMPS'", smpp[i])) bad = bad.addIfNone("!badsmp");
+                //_log(X.SA(smpp[i]+4,13)+": "+decAnsi(smpp[i]+0x14,0x1A,CP437,false).trim()+" @"+Hex(smpp[i]))
+                var sf = X.U8(smpp[i] + 0x12);
+                var cvt = X.U8(smpp[i] + 0x2E);
+                var slen = X.U32(smpp[i] + 0x30);
+                var smpofs = X.U32(smpp[i] + 0x48);
+                S = {
+                    "ofs": 0,
+                    "slen": 0,
+                    "bits": (sf & s16b) ? 16 : 8,
+                    "chn": 1, // 1 channel if mono, 2 if joint or split stereo
+                    "en": "LE",
+                    "codec": "sPCM",
+                    "bps": 0,
+                    "length": 0 //length is calculated from length in samples
+                };
+                p = smpofs;
+                S["ofs"] = smpofs;
+                S["slen"] = slen;
+                if (cvt === cOPL) p += 12;
+                else if (cvt === cExt) {
+                    t = readVarUInt(p);
+                    extsmp.push(X.SA(p + 1, t[1]));
+                    p += t[0] + t[1];
+                } else if (X.c("'fLaC'", smpofs)) {
+                    S["codec"] = "FLAC"
+                } else if (X.c("'OggS'", smpofs)) {
+                    S["codec"] = "Ogg"
+                } else { //GetSampleFormat
+                    S["codec"] = (cvt & cSS) ? "sPCM" : "uPCM";
+                    if ((sf & sSt) && cwtv >= 0x214) S["chn"] = 2;
+                    if (sf & sCo)
+                        S["codec"] = (cvt & cD) ? "IT215" : "IT214";
+                    else {
+                        if (!(sf & s16b) && cvt == cPCM) S["codec"] = "ADPCM";
+                        else {
+                            if (cvt & cBE) S["en"] = "BE";
+                            if (cvt & cD) S["codec"] = "dPCM";
+                            if (cvt & cTo16) S["codec"] = "8d16"
+                        }
+                    }
+                    switch (S["codec"]) {
+                        case "sPCM":
+                        case "uPCM":
+                        case "dPCM":
+                        case "fPCM":
+                        case "MT2":
+                        case "fPCM15":
+                        case "fPCM23":
+                        case "fPCMn":
+                        case "sPCMn":
+                            S["bps"] = S["bits"];
+                            break;
+                        case "8d16":
+                            S["bps"] = 16;
+                            break;
+                        case "ADPCM":
+                            S["bps"] = 4;
+                            break; //encoded header size for this one is 16, 0 otherwise
+                        case "uLaw":
+                        case "aLaw":
+                            S["bps"] = 8;
+                            break;
+                            //case "IT214": case "IT215": case "AMS": case "DMF": case "MDL": S["bps"] = 0; //and
+                        default:
+                            S["bps"] = 0 //variable length-encoded
+                    }
+                    if (!S["bps"]) lastsmpco = true; //...and we'll decompress it further down
+                    else {
+                        S["length"] = slen * S["chn"] * (S["bps"] >> 3);
+                        p += S["length"];
+                    }
+                    Ss[i] = S;
+                } //GetSampleFormat
+                if (lastsmpofs < p) lastsmpofs = p;
+                if (sz < lastsmpofs) sz = lastsmpofs;
+                if (S["codec"] === "uPCM" && slen) possibleXMconv = true;
+                //_log(X.SA(smpp[i]+0x14,0x1A)+" @"+Hex(smpofs)+": sf:"+Hex(sf)+" ["+S["codec"]+"] slen:"+slen+" ch:"+S["chn"]+" bps:"+S["bps"]+" bits:"+S["bits"]+", ends @"+Hex(smpofs+S["length"]));
+            }
+            // Load_it.cpp:845
+            if (possibleXMconv && cwtv === 0x204 && cmwt === 0x200 && !special && !nreserved &&
+                (flags & (~8)) === 0x15 && gvol === 128 && mvol === 48 &&
+                sep === 128 && !pwd && !msglen) {
+                for (i = 0; i < 64; i++)
+                    if ([0x20, 0x40].indexOf(X.U8(0x40 + i)) < 0) {
+                        possibleXMconv = false;
+                        break
+                    } //testing pans
+                if (possibleXMconv)
+                    for (i = 0; i < 64; i++)
+                        if (X.U8(0x80 + i) != 0x40) {
+                            possibleXMconv = false;
+                            break
+                        } //testing vols
+                if (possibleXMconv)
+                    for (i = 20; i < 26; i++)
+                        if (X.U8(4 + i)) {
+                            possibleXMconv = false;
+                            break
+                        } //testing songname
+                if (possibleXMconv) tracker = "XM Conversion"
+            }
+            // Load_it.cpp:885 :: Scan all of the patterns to see how many channels we need
+            for (i = 0; i < ptn; i++) {
+                t = ptnp[i];
+                if (!t || t > X.Sz()) continue;
+                var len = X.U16(t, _LE),
+                    rows = X.U16(t + 2, _LE);
+                t += 4;
+                if (!rows || rows > 0x400 || t + 4 > X.Sz()) continue;
+                p = t + 4;
+                var chnMask = [],
+                    row = 0;
+                while (row < rows && p < X.Sz()) {
+                    var y = X.U8(p++);
+                    if (!y) {
+                        row++;
+                        continue
+                    }
+                    var c = y & 0x7F;
+                    if (c) c--;
+                    if (y & 0x80) chnMask[c] = X.U8(p++);
+                    if (chnMask[c] & 0x0F)
+                        if (ch <= c && c < 0x7F) ch = c + 1;
+                    if (chnMask[c] & 1) p++;
+                    if (chnMask[c] & 2) p++;
+                    if (chnMask[c] & 4) p++;
+                    if (chnMask[c] & 8) p += 2;
+                }
+                if (lastsmpofs < p) lastsmpofs = p;
+                if (sz < lastsmpofs) sz = lastsmpofs
+            }
+            if (!ch) ch = 1;
+            //find the expected length of the final compressed sample
+            if (lastsmpofs) {
+                p = lastsmpofs;
+                if (lastsmpco) {
+                    S = Ss[Ss.length - 1];
+                    //smp length calc
+                    if (S["bps"])
+                        if (S["bps"] % 8) S["length"] = (S["codec"] == "ADPCM" ? 16 : 0) +
+                            Math.ceil((slen + 1) / 2 * S["ch"]);
+                        else S["length"] = (S["codec"] == "ADPCM" ? 16 : 0) +
+                            S["slen"] * S["bps"] / 8 * S["chn"];
+                    else { //let the crazy shit begin.
+                        // ref https://github.com/nicolasgramlich/AndEngineMODPlayerExtension/blob/master/jni/loaders/itsex.c
+                        // but mainly OpenMPT's SampleIO::ReadSample :142
+                        if (S["bps"] == 4 && S["chn"] == 1 && S["en"] == "LE" && S["codec"] == "ADPCM") {
+                            S["length"] = 16 + (S["slen"] + 1) / 2;
+                            p += S["length"]
+                        } else if (S["slen"] > 1 && (S["codec"] === "IT214" || S["codec"] === "IT215")) { //:165
+                            // Let's try a quick-n-dirty first.
+                            var u = p,
+                                ulen = 0,
+                                quickndirty = 0;
+                            while (u < X.Sz() && ulen < S["slen"] /*packers have their limits*/ ) {
+                                if (X.c("'XTPM'", u) || X.c("'STPM'", u) || X.c("'228'04'mptm'", u)) {
+                                    quickndirty = 1;
+                                    p = u;
+                                    break
+                                }
+                                ucsz = X.U16(u, _LE);
+                                ulen += ucsz;
+                                u += 2 + ucsz;
+                            }
+                            if (quickndirty) {
+                                p = u
+                            } else {
+                                //orrrr if no MPTX block is present, we gotta do it the hard way I guess :<
+                                //ITDecompression(file,sample,getencoding=it215)
+                                var bit_n = bit_buf = cend = readdef = 0;
+
+                                function readBits(b) {
+                                    while (bit_n < b) {
+                                        bit_buf |= Util.shlu64(X.U8(p++), bit_n);
+                                        bit_n += 8
+                                    }
+                                    var v = bit_buf & (Util.shlu64(1, b) - 1);
+                                    bit_buf = Util.shru64(bit_buf, b);
+                                    bit_n -= b;
+                                    //if(p <= X.Sz()) return v; else return 0 }
+                                    return v
+                                }
+
+                                if (S["bits"] == 16) {
+                                    fetchA = 4, lowerB = -8, upperB = 7, defW = 17
+                                } else {
+                                    fetchA = 3, lowerB = -4, upperB = 3, defW = 9
+                                }
+                                for (c = 0; c < S["chn"]; c++) { //ITCompression.cpp:322
+                                    var rs = S["slen"],
+                                        v = csz = clen = topbit = 0;
+                                    cend = p;
+                                    while (rs && p < X.Sz()) { //:325
+                                        csz = X.U16(p, _LE);
+                                        p += 2;
+                                        cend = p + csz;
+                                        if (!csz) {
+                                            readdef = 10;
+                                            _log("IT @" + Hex(p) + " malformed sample?");
+                                            continue
+                                        }
+                                        if (cend > X.Sz()) {
+                                            c = 0xE0F;
+                                            bad = bad.addIfNone("!short");
+                                            break
+                                        }
+                                        clen = Math.min(rs, 0x8000 >> (S["bits"] >> 4));
+                                        var w = defW;
+                                        bit_buf = bit_n = 0;
+                                        while (clen && p < X.Sz()) { //:357
+                                            if (w > defW) {
+                                                //_log("! IT @"+Hex(p)+" w="+Hex(w)+" > "+defW+" rs:"+rs+" clen:"+Hex(clen)+" cend:"+Hex(cend));
+                                                bad = bad.addIfNone("!badITsmp");
+                                                rs = 0;
+                                                break
+                                            }
+                                            v = readBits(w);
+                                            topbit = 1 << (w - 1);
+                                            if (w < 7) {
+                                                if (v == topbit) {
+                                                    v = readBits(fetchA) + 1;
+                                                    if (v >= w) v++;
+                                                    w = v;
+                                                    continue
+                                                }
+                                            } else if (w < defW) {
+                                                if (v >= topbit + lowerB && v <= topbit + upperB) {
+                                                    v -= topbit - 1 + lowerB;
+                                                    if (v >= w) v++;
+                                                    w = v;
+                                                    continue
+                                                }
+                                            } else if (v & topbit) {
+                                                w = (v & 0xFF) + 1;
+                                                continue
+                                            }
+                                            clen--;
+                                            rs--
+                                        }
+                                    }
+                                    if (p > X.Sz()) bad = bad.addIfNone("!short");
+                                }
+                            } //if quickndirty else
+                        } //if IT215||IT214
+                        else if (S["codec"] === "FLAC") {
+                            //TODO, or maybe not
+                        } else if (S["codec"] === "Ogg") {
+                            //TODO, or maybe not
+                        } else if (S["codec"] === "AMS" && S["chn"] == 1) { //SampleIO:170
+                            //TODO test it at least
+                            sOption("\n!!! Please send this file to the detector dev!!! Poor fella hasn't any to test on")
+                            var srcsz = X.U32(p + 4, _LE),
+                                pc = X.U8(p + 8);
+                            S["length"] = srcsz + 9
+                        } else if (S["codec"] === "8d16" && S["chn"] == 1 && S["bps"] == 16) {
+                            sOption("\n!!! Please send this file to the detector dev!!! Poor fella hasn't any to test on")
+                            //TODO CopyMonoSample<SC::DecodeInt16Delta8>(sample, source, fsize)
+                        } else if (S["codec"] === "MDL" && S["chn"] == 1 && S["bps"] <= 16) {
+                            var srcsz = X.U32(p);
+                            S["length"] = 4 + srcsz
+                        } else if (S["codec"] === "DMF" && S["chn"] == 1 && S["bps"] <= 16) {
+                            sOption("\n!!! Please send this file to the detector dev!!! Poor fella hasn't any to test on")
+                            //TODO DMFUnpack, or not to do
+                        } else if ((S["codec"] === "uLaw" || S["codec"] === "aLaw") /*TODO && mono or stereoInterleaved */ && S[
+                                "bps"] == 16) {
+                            S["length"] = S["slen"] * S["chn"]
+                        }
+                    } //actual length teller
+                    if (sz < p) sz = p
+                }
+            }
+            var bLoadXIProps = false;
+            if (X.c("'XTPM'", p)) { // 'MPTX'
+                p += 4;
+                while (p + 6 < X.Sz()) {
+                    t = X.SA(p, 4);
+                    it = X.U32(p);
+                    if (t === "STPM" || t === "228\x04" || (it & 0x80808080) || !(it & 0x60606060)) break;
+                    var prsz = X.U16(p + 4, _LE);
+                    p += 6;
+                    for (i = 0; i < ins; i++) p += prsz
+                }
+                bLoadXIProps = true;
+                if (sz < p) sz = p;
+            }
+            // Load_it.cpp:978
+            interpretModPlugMade |= bLoadXIProps;
+            // Load_it.cpp:985
+            if (X.c("'STPM'", p)) {
+                p += 4;
+                while (p + 7 < X.Sz()) {
+                    t = X.SA(p, 4);
+                    it = X.U32(p);
+                    prsz = X.U16(p + 4, _LE);
+                    if (t === "228\x04" || t == "228\x02") {
+                        mptp = p;
+                        break;
+                    } //TODO check for 228\x02TC!
+                    if ((it & 0x80808080) || !(it & 0x60606060) || p + 6 + prsz > X.Sz()) break;
+                    p += 6;
+                    switch (t) {
+                        case "...C":
+                            var chn = 0;
+                            switch (prsz) {
+                                case 2:
+                                    chn = X.U16(p, _LE);
+                                    break;
+                                case 3:
+                                    chn = X.U24(p, _LE);
+                                    break;
+                                case 4:
+                                    chn = X.U32(p, _LE);
+                                    break;
+                                default:
+                                    chn = X.U8(p)
+                            }
+                            if (chn > ch) ch = chn;
+                            break;
+                        case ".VWC":
+                            var v = 0;
+                            switch (prsz) {
+                                case 1:
+                                    v = X.U8(p);
+                                    break;
+                                case 2:
+                                    v = X.U16(p, _LE);
+                                    break;
+                                case 3:
+                                    v = X.U24(p, _LE);
+                                    break;
+                                case 8:
+                                    v = X.U64(p, _LE);
+                                    break;
+                                default:
+                                    v = X.U32(p, _LE)
+                            }
+                            if (v) mVcw = itV(v.toString(16).toUpperCase().padStart(7, '0'));
+                            break;
+                        case "VWSL":
+                            var v = 0;
+                            switch (prsz) {
+                                case 1:
+                                    v = X.U8(p);
+                                    break;
+                                case 2:
+                                    v = X.U16(p, _LE);
+                                    break;
+                                case 3:
+                                    v = X.U24(p, _LE);
+                                    break;
+                                case 8:
+                                    v = X.U64(p, _LE);
+                                    break;
+                                default:
+                                    v = X.U32(p, _LE)
+                            }
+                            if (v) mVlsw = itV(v.toString(16).toUpperCase().padStart(7, '0'));
+                            break;
+                        case "AUTH":
+                            auth = X.SC(p, prsz, "UTF8");
+                            break;
+                    }
+                    p += prsz;
+                }
+                if (sz < p) sz = p;
+            }
+
+            tunings = 0;
+            if (X.c("'HSCT'", p)) { //the first-ever way of storing the tunings in an mptm
+                //tuningCollection.cpp
+                var skip = false;
+                var v = X.I32(p + 4, _LE);
+                p += 8;
+                if (v == 1) { //can't find any files to test  this
+                    sOption("Please send this file to the detection author!!! This is ultra-rare, how did you make it?!");
+                    p += X.U32(p);
+                    p += 4 + Math.min(256, l)
+                } else if (v == 2) {
+                    //_log("tunings text: "+X.UCSD(p));
+                    p += 1 + X.U8(p);
+                } else {
+                    skip = true;
+                    bad = bad.addIfNone("!badtuningver")
+                }
+                if (!skip) {
+                    tunings = X.U32(p + 2);
+                    p += 6;
+                    t = X.fSig(p, 0x1000, "'FSCT'");
+                    if (t >= p) p = t + 4;
+                }
+                if (sz < p) sz = p;
+            } else if (X.c("'228'04'mptm'", p)) { //TODO there can be old-ass tunings instead here
+                if (!mptp) mptp = p;
+                // Load_it.cpp:1299
+                function readaintle(bits) { //ReadAdaptiveInt32LE et al.
+                    var b = 0,
+                        add = 0,
+                        r = 0,
+                        oldp = p;
+                    if (p + 1 < X.Sz()) {
+                        b = X.U8(p++);
+                        if (bits == 16) add = b & 1;
+                        else if (bits == 32) add = b & 3;
+                        else if (bits == 64) add = (1 << (b & 3)) - 1;
+                        else return 0;
+                        if (bits == 16) r = b >> 1;
+                        else r = b >> 2;
+                        for (var i = 0; i < add; i++) {
+                            b = 0;
+                            if (p + 1 < X.Sz()) {
+                                b = X.U8(p++);
+                                r |= b << ((i + 1) * 8 - 2);
+                            } else return 0
+                        }
+                    } else return 0;
+                    return r
+                }
+                // serialization_utils.cpp:399
+                function mptBeginRead() {
+                    if (!X.c("'228'", p)) return false;
+                    posstart = p;
+                    p += 3;
+                    var l = X.U8(p++);
+                    h = X.SA(p, l);
+                    p += l;
+                    flagbyte = 0;
+                    hd = X.U8(p++);
+                    idbytes = ((hd & 3) === 3) ? 4 : (hd & 3);
+                    twochar = hd & (1 << 6);
+                    hsz = readaintle(32);
+                    if (hsz > 1) {
+                        t = X.U8(p++);
+                        if (!t) flagbyte = X.U8(p);
+                        p += hsz - 1
+                    }
+                    if (hd & (1 << 4)) t = readaintle(64);
+                    var srlV = itV(t.toString(16).toUpperCase().padStart(7, '0'));
+                    if (mVlsw === "?") mVlsw = srlV + "[mptinfo]";
+                    if (hd & (1 << 5)) p += X.U8(p++); //:477
+                    if (flagbyte & 1) {
+                        t = X.U8(p++);
+                        if (t & 1) idbytes = 65535;
+                        else idbytes = t >> 1
+                    }
+                    fes = 0;
+                    if (flagbyte & (1 << 1)) fes = readaintle(32); //:496
+                    hasstartpos = hd & (1 << 2);
+                    hassz = hd & (1 << 3);
+                    hasid = idbytes;
+                    hasdesc = hd & (1 << 7);
+                    hasmap = hasid || hasstartpos || hassz || hasdesc;
+                    if (flagbyte & (1 << 2)) {
+                        t = readaintle(16); //:512
+                        //_log("  @"+Hex(p)+" desc["+t+"]:"+(twochar ? X.SC(p,t,"UTF8") : X.SA(p,t)));
+                        p += t * (twochar ? 2 : 1)
+                    }
+                    if (flagbyte & (1 << 3)) p += 5; //:517
+                    entries = readaintle(64); //if(entries > 16000) break;
+                    if (hasmap) t = readaintle(64);
+                    if (p > X.Sz()) return false; //:533
+                    //endOfHdrData = rposEndOfHdrData = p-posstart;
+                    rposMapBegin = hasmap ? t : p - posstart;
+                    return true
+                }
+
+                if (mptBeginRead()) {
+                    // serialization_utils.cpp:558
+                    //I've left the pieces of map code intact in case there's fun in finding out what MPT-only tweaks there are
+                    if (hasmap || fes) {
+                        p = posstart + rposMapBegin;
+                        //var idArray = [], mapdata = [];
+                        for (i = 0; i < entries && p < X.Sz(); i++) {
+                            var idsz = idbytes;
+                            if (idsz == 65535) idsz = readaintle(16);
+                            // md = {"idlen":idsz, "idpos":oldEnd, "id:":"", "rposst":0, "rposend":0, "sz":-1 }
+                            // var oldEnd = mapdata.length; if(idsz) md["id"] = X.SA(p,idsz);
+                            p += idsz;
+                            if (hasstartpos) /*md["rposst"] =*/ readaintle(64);
+                            if (!fes) {
+                                if (hassz) /*md["sz"] =*/ readaintle(64)
+                            } //else md["sz"] = fes
+                            // if(md["sz"] >= 0 && !hasstartpos)
+                            //     md["rposst"] = !i ? 0 : mapdata[i-1]["rposst"] + mapdata[i-1]["sz"];
+                            if (hasdesc) {
+                                t = readaintle(16);
+                                p += t * (twochar ? 2 : 1)
+                            }
+                            //mapdata.push(md)
+                        }
+                    } //posmapend = p
+                }
+                if (sz < p + 4) sz = p + 4;
+                if (X.U32(p, _LE) != mptp) bad = bad.addIfNone("!badmptptr");
+            } //if 228.mptm
+
+            // Load_it.cpp:1158
+            if (mVlsw === "?" && cwtv === 0x888) mVlsw = "1.17.00.00";
+            if (mVlsw != "?" && tracker === "") {
+                tracker = "OpenMPT";
+                //not sure how many people care about these but...
+                isCompatX = (cwtv & 0xF000) === 0x5000;
+                if (mVlsw === "1.17.00.00" && sreserved != "OMPT") isCompatX = false;
+                if (isCompatX) tracker += " (compat. export)";
+                else if ((mVlsw > "1.17.02.54" && mVlsw < "1.18.02.00" && mVlsw != "1.18.00.00") ||
+                    (mVlsw > "1.18.02.00" && mVlsw.slice(mVlsw.length - 2, mVlsw.length) != "00"))
+                    tracker += " (test build)"
+            } else {
+                var STdv = 734016 + (cwtv === 0x1FFF ? nreserved : cwtv - 0x1050);
+                switch (cwtv >> 12) {
+                    case 0:
+                        if (isBeroTracker) tracker = "BeRoTracker";
+                        else if (cwtv === 0x214 && cmwt === 0x200 && flags === 9 && !special &&
+                            !X.U16(0x3E) && !ins && ptn + 1 === ord && gvol === 128 && mvol === 100 &&
+                            spd0 === 1 && sep === 128 && !pwd && !msglen && !msgofs && !nreserved)
+                            tracker = "OpenSPC conversion";
+                        else if (cwtv === 0x214 && cmwt === 0x200 && !X.U16(0x3E) && !nreserved) {
+                            mVlsw = "1.00.00.A5";
+                            tracker = "ModPlug Tracker 1.00a5";
+                            interpretModPlugMade = true
+                        } else if (cwtv === 0x214 && cmwt === 0x214 && sreserved === "CHBI")
+                            tracker = "ChibiTracker";
+                        else if (cwtv === 0x214 && cmwt === 0x214 && special <= 1 && !pwd && !nreserved &&
+                            (flags & 0x10A6) === 4 && smp > 1 && X.c("'XXXXXXXX.YYY'", smpp[1] + 4))
+                            tracker = "CheeseTracker";
+                        else if (!cwtv && tracker === "") tracker = "Unknown";
+                        else if (cmwt < 0x300 && tracker === "") {
+                            if (cmwt > 0x214) tracker = "Impulse Tracker 2.15";
+                            else if (isWithin(cwtv, 0x215, 0x217))
+                                tracker = 'Impulse Tracker 2.14p' + (cwtv == 0x215 ? '1-2' : cwtv == 0x216 ? '3' : '4-5');
+                            else tracker = 'Impulse Tracker ' + ((cwtv & 0xF00) >> 8) + '.' + (cwtv & 0xFF).toString(16).padStart(
+                                2);
+                            //a good place to find the total edit time if you care
+                        }
+                        break;
+                    case 1:
+                        // function SchismEpoch(y,m,d) { var mm = (m+9)%12; var yy = y-mm/10;
+                        //     return yy*365 + yy/4 - yy/100 + yy/400 + (mm*306+5)/10 + d-1 }
+                        var mk = cwtv & 0xFFF;
+                        if (mk <= 0x50) tracker = "Schism Tracker 0." + mk.toString(16);
+                        else {
+                            var dt = 734016 + (mk < 0xFFF ? mk - 0x050 : nreserved);
+                            var y = Util.div64(dt * 10000 + 14780, 3652425);
+                            var ddd = dt - (365 * y + Util.div64(y, 4) - Util.div64(y, 100) + Util.div64(y, 400));
+                            if (ddd < 0) {
+                                y--;
+                                ddd = dt - (365 * y + Util.div64(y, 4) - Util.div64(y, 100) + Util.div64(y, 400))
+                            }
+                            var mi = Util.div64(100 * ddd + 52, 3060);
+                            tracker = "Schism Tracker " + (y + Util.div64(mi + 2, 12)).padStart(4, '0') + "-" +
+                                ((mi + 2) % 12 + 1).padStart(2, '0') +
+                                "-" + (ddd - Util.div64(mi * 306 + 5, 10) + 1).padStart(2, '0')
+                        }
+                        break;
+                    case 4:
+                        tracker = "pyIT " + ((cwtv & 0xF00) >> 8) + "." + ((cwtv & 0xFF).toString(16));
+                        break;
+                    case 6:
+                        tracker = "BeRoTracker";
+                        break;
+                    case 7:
+                        if (cwtv === 0x7FFF && cmwt === 0x215) tracker = "munch.py";
+                        else tracker = "ITMCK " + ((cwtv >> 8) & 0xF) + "." + ((cwtv >> 4) & 0xF) + "." + (cwtv & 0xF);
+                        break;
+                    case 0xD:
+                        if (cwtv == 0xDAEB) tracker = "spc2it";
+                        else if (cwtv == 0xD1CE) tracker = "itwriter";
+                        else tracker = "unknown";
+                }
+            }
+        } //if isDeepScan
+        if (mVlsw != "?") {
+            charset = 'CP1252';
+            if (mVcw == "?") sV = mVlsw;
+            else if (mVcw != mVlsw) sV = "cw:" + mVcw + "/lsw:" + mVlsw;
+            else sV = mVcw
+        } else {
+            charset = 'CP437';
+            if (mVcw != "?") sV = mVcw
+        }
+        var badc = 0;
+        for (i = 0; i < bad.length; i++)
+            if (bad[i] == "!") badc++;
+        if (badc < 3) return true
+    }
+    if (isIT()) {
+        if ((type === "it") !== firstVariant) return false;
+        if (type === "it") sName = "Jeffrey 'Pulse' Lim's Impulse Tracker module (.IT)"; //fmt[LIM_IMPULSETRACKER]
+        else /*if(type === "mpt")*/ sName = "Open ModPlug Tracker/OpenMPT module (.MPTM)"; //fmt[OPENMPT_MPTM]
+        //else if(type === "alike") sName = "Impulse Tracker-alike ["+X.SA(0,4)+"] module (.IT?)";
+        bDetected = 1;
+        if (sV != "?") sVersion = "v." + sV;
+        if (bad != "") sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            sOptionT(decAnsi(4, 26, charset));
+            if (X.isDeepScan()) {
+                sOption(tracker, "in: ");
+                sOptionT(auth, "by: ")
+                sOption(addEllipsis(extsmp.join(", "), 0x40, 0x30), 'ext.smp: "', '"');
+                sOption(addEllipsis(chnm.join(", "), 0x50, 0x30), 'ch.names: "', '"')
+            }
+            if (special & 1)
+                sOptionT(addEllipsis(X.SC(msgofs, Math.min(msglen, 0x100), 'CP437'), 0xC0), 'msg: "', '"');
+            sOption(addEllipsis(insnlst.filter(funSampleName).join(" "), 0x80, 0x30), 'ins/msg: "', '"');
+            sOption(addEllipsis(smpnlst.filter(funSampleName).join(" "), 0x80, 0x30), 'smp/msg: \"', '"');
+            if (X.isDeepScan())
+                sOption('bpm0:' + tmp0 + ' spd0:' + spd0 + ' ch:' + ch + ' ord:' + ord + (ord != cord ? '(' + cord + ')' : '') +
+                    ' ptn:' + ptn + ' ins:' + ins + ' smp:' + smp + (tunings ? "tunings:" + tunings : "") + " sz:" + outSz(sz))
+            else
+                sOption('bpm0:' + tmp0 + ' spd0:' + spd0 + ' ch:' + ch + ' ord:' + ord + ' ptn:' + ptn + ' ins:' + ins + ' smp:' +
+                    smp)
+        }
+    }
+    return audioModule.finish();
+}

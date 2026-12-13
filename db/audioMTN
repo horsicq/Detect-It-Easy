@@ -1,0 +1,44 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for MTN variants.
+function readAudioMTN() {
+    var tracker, smp, smpsz, smps, p = 0,
+        t = 0,
+        ssz;
+    var ord, ptn, i = 0,
+        sz = -1;
+
+    function isMTNICE() {
+        //ref https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_ice.cpp
+        if (X.c("'MTN'000000", 0x5B8)) tracker = "MnemoTroN's SoundTracker";
+        else if (X.c("'IT10'00", 0x5B8)) tracker = "Icepic's IceTracker 1.0~2'";
+        else return false;
+        smp = smpsz = 0;
+        smps = [];
+        for (p = 20; p < 20 + 30 * 31; p += 30) {
+            t = decAnsi(p, 22, CPAmiga).trim();
+            if (t != '') smps.push(t);
+            ssz = X.U16(p + 22, _BE);
+            if (ssz) smp++;
+            smpsz += ssz
+        }
+        ord = X.U8(p++);
+        ptn = X.U8(p++);
+        if (ord > 128) return false;
+        for (i = 0; i < 128 * 4; i++)
+            if (X.U8(p++) > ptn) return false;
+        sz = 0x5BC + ptn * 64 * 4 + smpsz;
+        return true
+    }
+    if (isMTNICE()) {
+        sName = tracker + " module (.ST26,.ICE)";
+        sVersion = "v2.6";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(decAnsi(0, 0x14, CPAmiga));
+            sOptionT(addEllipsis(smps.join(' '), 0x80), 'smps/msg:"', '"')
+            sOption('ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + sz)
+        }
+    }
+    return audioModule.finish();
+}

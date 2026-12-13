@@ -1,0 +1,42 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/XannPackerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "Xann Packer module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 2108) return "";
+    var low = X.U32(0, _BE);
+    var high = X.U32(4, _BE);
+    if (!low || low > 0xf8000 || !high || high > 0xf8000 || (high - low) % 1024) return "";
+    high = low;
+    var orders = 0;
+    for (var p = 0; p < 508; p += 4) {
+        var position = X.U32(p, _BE);
+        if (!position) continue;
+        if ((position - low) % 1024) return "";
+        low = Math.min(low, position);
+        high = Math.max(high, position);
+        orders++;
+    }
+    var patterns = 1 + (high - low) / 1024;
+    if (patterns < 2 || patterns > 128 || high + 1024 != X.U32(526, _BE)) return "";
+    var bytes = 0;
+    var previous = 0;
+    for (p = 518; p < 1014; p += 16) {
+        if (X.U8(p) > 15 || X.U8(p + 1) > 64) return "";
+        var address = X.U32(p + 8, _BE);
+        var size = X.U16(p + 12, _BE);
+        var loop = X.U16(p + 6, _BE);
+        if (!address || address < previous || size > 32768) return "";
+        if (!size ? loop != 1 || X.U32(p + 2, _BE) != address : loop > size) return "";
+        bytes += size * 2;
+        previous = address;
+    }
+    if (previous == high + 1024 || high + 1024 - (low & 0xf000) + bytes > X.Sz()) return "";
+    for (p = 1084; p < Math.min(X.Sz() - 3, 5180); p += 4) {
+        if (X.U8(p + 1) > 72 || (X.U8(p + 2) == 72 && X.U8(p + 3) > 64)) return "";
+    }
+    return npInfo(-1, orders, patterns, bytes);
+}

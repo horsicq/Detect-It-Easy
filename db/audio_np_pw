@@ -1,0 +1,291 @@
+// Detect It Easy: shared checks for ProWizard module signatures.
+// Binary layout references from NostalgicPlayer, Source/Agents/ModuleConverters.
+// License for the upstream format checks used here and in audio_NP_*.sg:
+/*
+MIT License
+
+Copyright (c) 2023 Thomas Neumann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// Sample sizes and loop positions are measured in 16-bit words.
+// Return the size in bytes, or -1 on an invalid header.
+function npSamples(offset, count, stride, layout) {
+    if (count < 1 || count > 31 || offset + (count - 1) * stride + 8 > X.Sz()) return -1;
+
+    var total = 0;
+    for (var i = 0; i < count; i++, offset += stride) {
+        var length = X.U16(offset, _BE);
+        var fine = X.U8(offset + 2);
+        var volume = X.U8(offset + 3);
+        var start = X.U16(offset + 4, _BE);
+        var loop = X.U16(offset + 6, _BE);
+        if (layout == "mosh") {
+            loop = length;
+            start = X.U16(offset + 2, _BE);
+            fine = X.U8(offset + 4);
+            volume = X.U8(offset + 5);
+            length = X.U16(offset + 6, _BE);
+        }
+        if (layout == "binary") {
+            start = X.U16(offset + 6, _BE);
+            loop = X.U16(offset + 4, _BE);
+        }
+        if (layout == "hcd") start -= 0x345;
+        if (layout == "gnu") volume = Math.floor(volume / 2);
+        if (layout == "polka") start = Math.floor(start / 2);
+        if (length >= 0x8000 || fine > 15 || volume > 64 || start < 0) return -1;
+        if (layout == "laxity" && fine) return -1;
+        if (layout == "acid") {
+            // AC1D does not require the conventional MOD loop fields.
+        } else if (layout == "hornet") {
+            if (start + loop > (length ? length + 16 : 2)) return -1;
+        } else if (layout == "compressed" || layout == "laxity") {
+            if (length ? start + loop > length : loop != 1) return -1;
+        } else if (layout == "standard") {
+            if (length && start + loop > length) return -1;
+        } else if (start > length || start + loop > length + 1 || (start && !loop)) {
+            return -1;
+        }
+        total += length * 2;
+    }
+    return total;
+}
+
+// Read only the order entries relevant to this format.
+function npPatterns(offset, count, limit) {
+    if (count < 1 || count > 128 || offset + count > X.Sz()) return 0;
+    var highest = 0;
+    for (var i = 0; i < count; i++) {
+        var index = X.U8(offset + i);
+        if (index >= limit) return 0;
+        if (index > highest) highest = index;
+    }
+    return highest + 1;
+}
+
+// Check 4-byte notes in the first pattern or a bounded prefix.
+function npNotes(offset, count, minimum, exact) {
+    var periods = [856, 808, 762, 720, 678, 640, 604, 570, 538, 508, 480, 453,
+        428, 404, 381, 360, 339, 320, 302, 285, 269, 254, 240, 226,
+        214, 202, 190, 180, 170, 160, 151, 143, 135, 127, 120, 113];
+    if (offset + count * 4 > X.Sz()) return false;
+    var played = false;
+    for (var i = 0; i < count; i++, offset += 4) {
+        var note = X.U16(offset, _BE);
+        if (note > 0x13ff) return false;
+        var period = note & 0xfff;
+        if (!period) continue;
+        if (period < minimum || (exact && periods.indexOf(period) < 0)) return false;
+        played = true;
+    }
+    return !exact || played;
+}
+
+function npInfo(title, orders, patterns, samples) {
+    if (X.isVerbose()) {
+        if (title >= 0 && title + 20 <= X.Sz()) {
+            var name = X.SC(title, 20, "ISO-8859-1").split("\0")[0].trim();
+            if (name && !/[\x00-\x1f\x7f-\x9f]/.test(name)) sOption(name, "title: ");
+        }
+        if (orders) sOption(orders, "orders: ");
+        if (patterns) sOption(patterns, "patterns: ");
+        if (samples) sOption(samples, "sample bytes: ");
+    }
+    bDetected = true;
+    return result();
+}
+
+// Channel Player uses 16-byte sample headers followed by order and track data.
+// The stream markers distinguish versions sharing the same file header.
+function npChannelPlayer() {
+    if (X.Sz() < 26) return 0;
+    var table = X.U16(0, _BE);
+    if ((table & 0xf00f) != 10 || table < 26 || table > 506 || table > X.Sz()) return 0;
+    var orders = X.U16(2, _BE);
+    var tracks = X.U16(4, _BE);
+    var bytes = X.U32(6, _BE);
+    var start = table + orders;
+    if (!orders || !tracks || !bytes || start + tracks + bytes > X.Sz()) return 0;
+    var total = 0;
+    for (var p = 10; p < table; p += 16) {
+        var address = X.U32(p, _BE);
+        var length = X.U16(p + 4, _BE);
+        var repeat = X.U32(p + 8, _BE);
+        if (address > 0x1fe000 || repeat > 0x1fe000 || length >= 32768 || X.U16(p + 6, _BE) > 64) return 0;
+        if ((!length && repeat != address) || X.U16(p + 14, _BE) % 72) return 0;
+        total += length * 2;
+    }
+    if (total != bytes) return 0;
+    var last = start + tracks - 4;
+    for (p = start; p < last; p++) {
+        if (X.U8(p) == 128 && X.U8(++p) < 16) {
+            for (p = start; p < last; p += 4) {
+                if (X.U32(p, _BE) == 0x80808080) return 3;
+            }
+            return 2;
+        }
+    }
+    return 1;
+}
+
+// NoisePacker 3 moves the volume and finetune before the sample address.
+// For versions 1 and 2, inspect loop units and effect encoding.
+function npNoisePacker(version) {
+    if (X.Sz() < 32) return "";
+    var header = X.U16(0, _BE);
+    if ((header & 0xf00f) != 12 || header < 28 || header > 508 || header > X.Sz()) return "";
+    var count = header >> 4;
+    var list = X.U16(2, _BE);
+    var table = X.U16(4, _BE);
+    var size = X.U16(6, _BE);
+    var data = header + list + table;
+    if (!list || list > 254 || !table || !size || (list | table | size) % 2) return "";
+    if (X.U16(header - 4, _BE) != list || data + size > X.Sz()) return "";
+    var bytes = 0;
+    var v3 = version == 3;
+    var v1 = false;
+    for (var i = 0; i < count; i++) {
+        var p = 8 + i * 16;
+        var address = v3 ? p + 2 : p;
+        var volume = v3 ? p : p + 6;
+        var length = X.U16(address + 4, _BE);
+        if (X.U32(address, _BE) > 0x1fe000 || X.U32(p + 8, _BE) > 0x1fe000) return "";
+        if (length > 32768 || (!v3 && !length) || X.U8(volume) > 15 || X.U8(volume + 1) > 64) return "";
+        var loop = X.U16(p + 12, _BE);
+        var start = X.U16(p + 14, _BE);
+        if (loop + start > length) {
+            if (v3 || loop + Math.floor(start / 2) > length) return "";
+            v1 = true;
+        }
+        bytes += length * 2;
+    }
+    if (!bytes || data + size + bytes > X.Sz()) return "";
+    var patterns = 0;
+    for (p = header; p < header + list; p += 2) {
+        var track = X.U16(p, _BE);
+        if (track % 8) return "";
+        patterns = Math.max(patterns, track / 8 + 1);
+    }
+    if (patterns * 8 != table) return "";
+    for (p = data; p < data + size;) {
+        var note = X.U8(p++);
+        if (v3 && note >= 128) continue;
+        if (note > 73 || p + 2 > data + size) {
+            if (!note && p == data + size) break;
+            return "";
+        }
+        var effect = X.U8(p++);
+        var parameter = X.U8(p++);
+        if (v3) {
+            if ((effect & 15) == 10 || ((effect & 15) == 13 && parameter > 100)) return "";
+        } else {
+            if (((note & 1) * 16 + (effect >> 4)) > count) return "";
+            if (!(effect & 15) && parameter) v1 = true;
+        }
+    }
+    if (!v3 && (v1 ? 1 : 2) != version) return "";
+    return npInfo(-1, list / 2, patterns, bytes);
+}
+
+function npCryptoHeader(start) {
+    if (X.Sz() < start + 378 || !X.U8(start + 248) || X.U8(start + 248) > 127 ||
+        X.U8(start + 249) > 127 || X.U8(start + 250) > 63 || X.U8(start + 251) > 63) return -1;
+    if (X.Sz() >= start + 630 && /^(M\.K\.|M&K!|FLT4|EXO4|UNIC|SNT\.)$/.test(X.SA(start + 626, 4))) return -1;
+    return npSamples(start, 31, 8, "standard");
+}
+
+function npProPacker(version) {
+    if (X.Sz() < 894) return "";
+    if (version == 10 ? !X.U8(378) || !X.U8(379) : X.U16(762, _BE) != 0) return "";
+    var bytes = npCryptoHeader(0);
+    if (bytes <= 0) return "";
+    var tracks = 0;
+    for (var p = 250; p < 762; p++) tracks = Math.max(tracks, X.U8(p) + 1);
+    var end = 762 + tracks * (version == 10 ? 256 : 128);
+    if (end + bytes > X.Sz()) return "";
+    var notes = 762;
+    var count = tracks * 64;
+    if (version != 10) {
+        if (end + 4 > X.Sz()) return "";
+        var size = X.U32(end, _BE);
+        if (!size || size % 4 || end + 4 + size + bytes > X.Sz()) return "";
+        var aligned = true;
+        for (p = 762; p < Math.min(end, 762 + 512); p += 2) {
+            var index = X.U16(p, _BE);
+            if (index >= 0x1800) return "";
+            if (index % 4) aligned = false;
+        }
+        if ((aligned ? 30 : 21) != version) return "";
+        notes = end + 4;
+        count = Math.min(128, size / 4);
+    }
+    var played = false;
+    for (var i = 0; i < count; i++) {
+        var word = X.U16(notes + i * 4, _BE);
+        if (!word) continue;
+        if (word < 113 || word > 0x1358) return "";
+        played = true;
+    }
+    if (!played) return "";
+    return npInfo(-1, X.U8(248), 0, bytes);
+}
+
+// Laxity drops the title and retains a fixed 3-byte note layout.
+// Unic may also omit the 4-byte marker before its packed patterns.
+function npPackedNotes(offset, patterns, laxity) {
+    var end = offset + patterns * 768;
+    if (end > X.Sz()) return false;
+    var pitched = false;
+    var conventional = true;
+    for (var p = offset; p < end; p += 3) {
+        var note = X.U8(p);
+        if (laxity ? note > 102 : (note & 63) > 37) return false;
+        if (note & 63) pitched = true;
+        if ((p - offset) % 4 == 0) {
+            var period = X.U16(p, _BE) & 4095;
+            if (period && (period < 113 || period > 856)) conventional = false;
+        }
+    }
+    return pitched && !conventional;
+}
+
+function npTrackerPacker() {
+    var table = X.U16(28, _BE);
+    if (!table || table % 8 || table > 248 || 32 + table > X.Sz()) return "";
+    var bytes = 0;
+    for (var p = 30; p < 30 + table; p += 8) {
+        var length = X.U16(p + 2, _BE);
+        if (!length) return "";
+        bytes += 2 * length;
+    }
+    var orders = X.U16(p, _BE);
+    p += 2;
+    if (!orders || orders > 128 || p + 2 * orders > X.Sz()) return "";
+    var patterns = 0;
+    for (var i = 0; i < orders; i++, p += 2) {
+        var entry = X.U16(p, _BE);
+        if (entry % 8) return "";
+        patterns = Math.max(patterns, entry / 8 + 1);
+    }
+    p += patterns * 8;
+    if (p + 2 > X.Sz() || p + 2 + X.U16(p, _BE) + bytes > X.Sz()) return "";
+    return npInfo(8, orders, patterns, bytes);
+}

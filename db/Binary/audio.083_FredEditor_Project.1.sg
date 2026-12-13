@@ -1,0 +1,61 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: CLERMONTE_FREDEDITOR_PROJECT
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var p = 0,
+        x = 0,
+        spds, i = 0,
+        t = 0,
+        trksz, ins;
+    var syn, un, smp, sz = -1;
+
+    if (X.c("'Fred Editor '0000") && X.U16(0xE, _BE) <= 10) {
+        audioModule.headerGroup = 1;
+        //ref https://github.com/neumatho/NostalgicPlayer/blob/main/Source/Agents/ModuleConverters/ModuleConverter/Formats/FredEditorFinalFormat.cs
+        p = 0x10 + 0x401 * (x = X.U16(0xE, _BE));
+        spds = [];
+        for (i = 0x10; i < 0x10 + x; i++)
+            if (spds.indexOf(t = X.U8(i)) < 0) spds.push(t);
+        if (p < X.Sz())
+            for (i = 0; i < 128 && p < X.Sz(); i++) {
+                trksz = X.U32(p, _BE);
+                p += trksz + 4
+            }
+        if (p < X.Sz()) {
+            ins = X.U16(p, _BE);
+            p += 2;
+            for (i = syn = un = 0; i < ins && p < X.Sz(); i++) {
+                switch (X.U8(p + 0x53)) {
+                    case 0xFF:
+                        un++;
+                        break;
+                    default:
+                        syn++
+                }
+                p += 0x60; //name & parameters
+            }
+        }
+        smp = X.U16(p, _BE);
+        syn -= smp;
+        p += 2;
+        for (i = 0; i < smp && p < X.Sz(); i++) p += 4 + X.U16(p + 2, _BE);
+        if (X.c("12345678", p)) {
+            bDetected = 1;
+            sz = p + 4
+        }
+        if (bDetected) {
+            sName = "Fred & Julien Clermonte's Fred Editor module (.FRED,.MOD)";
+            sVersion = 'project';
+            if (X.isVerbose()) {
+                if (x > 1) sOption(x, '×');
+                sOption('tempos:' + spds.sort().join('-') + ' ins:' + (ins - un) + (un ? '(' + ins + ')' : '') +
+                    (smp ? ' smp:' + smp : '') + (syn ? ' syn:' + syn : '') + ' sz:' + outSz(sz))
+            }
+        }
+    }
+    return audioModule.finish();
+}

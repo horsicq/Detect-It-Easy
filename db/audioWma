@@ -1,0 +1,60 @@
+// Windows Media Audio in ASF. Read the WAVEFORMATEX tag from Stream Properties.
+// https://learn.microsoft.com/windows/win32/medfound/asf-file-structure
+// https://github.com/neumatho/NostalgicPlayer/blob/main/Source/Agents/Players/FFmpeg/FFmpegIdentifier.cs
+var audioWmaHeader;
+
+function readWmaStream() {
+    if (X.Sz() < 30 || !X.c("3026B275 8E66 CF11 A6D9 00AA0062CE6C")) return null;
+    var end = X.U64(16, _LE);
+    var objects = X.U32(24, _LE);
+    if (end < 30 || end > X.Sz() || objects > 1024 || X.U8(29) !== 2) return null;
+
+    var data = {}, pos = 30;
+    for (var index = 0; index < objects; index++) {
+        if (pos + 24 > end) return null;
+        var length = X.U64(pos + 16, _LE);
+        if (length < 24 || length > end - pos) return null;
+
+        if (X.c("9107DCB7 B7A9 CF11 8EE6 00C00C205365", pos)) {
+            // Require one audio stream. Ordinary ASF video has a separate owner.
+            if (data.codec || length < 94 || !X.c("409E69F8 4D5B CF11 A8FD 00805F5C442B", pos + 24)) return null;
+            var bytes = X.U32(pos + 64, _LE);
+            if (bytes < 16 || bytes > length - 78) return null;
+            data.codec = X.U16(pos + 78, _LE);
+            data.channels = X.U16(pos + 80, _LE);
+            data.rate = X.U32(pos + 82, _LE);
+            if (!data.channels || !data.rate || !data.codec) return null;
+        } else if (X.isVerbose() && length >= 104 && X.c("A1DCAB8C 47A9 CF11 8EE4 00C00C205365", pos)) {
+            var play = X.U64(pos + 64, _LE);
+            var preroll = X.U64(pos + 80, _LE);
+            if (play <= 9007199254740991 && play / 10000 > preroll) data.duration = play / 10000 - preroll;
+        } else if (X.isVerbose() && length >= 34 && X.c("3326B275 8E66 CF11 A6D9 00AA0062CE6C", pos)) {
+            var cursor = pos + 34;
+            var labels = ["title", "author", "copyright", "description"];
+            for (var i = 0; i < labels.length; i++) {
+                var size = X.U16(pos + 24 + i * 2, _LE);
+                if (size % 2 || cursor + size > pos + length) break;
+                if (size && size <= 1024) data[labels[i]] = X.SC(cursor, size, "UTF-16LE").replace(/\x00+$/, "").trim();
+                cursor += size;
+            }
+        }
+        pos += length;
+    }
+    return data.codec && pos === end ? data : null;
+}
+
+function detectWmaCodec(codec) {
+    if (typeof audioWmaHeader === "undefined") audioWmaHeader = readWmaStream();
+    var data = audioWmaHeader;
+    if (!data || data.codec !== codec) return false;
+    bDetected = true;
+    if (X.isVerbose()) {
+        sOption(data.rate + "Hz ch:" + data.channels);
+        if (data.title) sOption(data.title, "title: ");
+        if (data.author) sOption(data.author, "author: ");
+        if (data.copyright) sOption(data.copyright, "copyright: ");
+        if (data.description) sOption(data.description, "description: ");
+        if (data.duration) sOption(audioDurationMs(data.duration), "duration (declared): ");
+    }
+    return result();
+}

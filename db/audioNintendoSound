@@ -1,0 +1,121 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// https://www.nesdev.org/wiki/NSFe
+
+// NSFe strings are terminated by a zero byte, even when the characters
+// occupy multiple bytes. Keep offsets in bytes and stop at the chunk end.
+function nsfeStrings(start, end, count) {
+    var values = [];
+    while (start < end && values.length < count) {
+        var stop = X.fSig(start, Math.min(end - start, 4096), "00");
+        if (stop < start || stop >= end) break;
+        var text = stop > start ? X.SU8(start, stop - start).trim() : "";
+        values.push(text == "<?>" ? "" : addEllipsis(text, 160));
+        start = stop + 1;
+    }
+    return values;
+}
+
+function readAudioNintendoSound() {
+    var extended = X.c("'NSFE'");
+    var filever = extended ? "NSFe" : (X.U8(5) == 2 ? "NSF2" : "NSF");
+    audioModule.headerGroup = 2;
+    sName = "Nintendo Sound Format audio (." + filever + ")"; //fmt[NINTENDOSOUNDFORMAT_NESMNSFE]
+    bDetected = true;
+    if (!X.isVerbose()) return audioModule.finish();
+
+    var tracks = 0;
+    var region = 0;
+    var chip = 0;
+    var vrc7 = 0;
+    var credits = [];
+    var labels = [];
+    var authors = [];
+    var durations = [];
+    var fades = [];
+    var comment = "";
+    var size = 0;
+    if (!extended) {
+        if (X.Sz() < 128) return audioModule.finish();
+        region = X.U8(0x7a);
+        chip = X.U8(0x7b);
+        tracks = X.U8(6);
+        credits = [X.SA(14, 32), X.SA(46, 32), X.SA(78, 32)];
+    } else {
+        var offset = 4;
+        for (var n = 0; n < 1024 && offset + 8 <= X.Sz(); n++) {
+            var length = X.U32(offset, _LE);
+            var id = X.SA(offset + 4, 4);
+            var start = offset + 8;
+            if (length > X.Sz() - start) break;
+            offset = start + length;
+            if (id == "NEND") {
+                size = offset;
+                break;
+            }
+
+            switch (id) {
+                case "INFO":
+                    if (tracks || length < 9) break;
+                    region = X.U8(start + 6);
+                    chip = X.U8(start + 7);
+                    tracks = X.U8(start + 8);
+                    break;
+                case "VRC7":
+                    if (length) vrc7 = X.U8(start);
+                    break;
+                case "auth":
+                    credits = nsfeStrings(start, offset, 4);
+                    break;
+                case "time":
+                case "fade":
+                    var times = id == "time" ? durations : fades;
+                    for (var i = 0; i < tracks && i * 4 + 4 <= length; i++) {
+                        times[i] = X.I32(start + i * 4, _LE);
+                    }
+                    break;
+                case "taut":
+                    if (X.isDeepScan()) authors = nsfeStrings(start, offset, Math.min(tracks, 32));
+                    break;
+                case "tlbl":
+                    if (X.isDeepScan()) labels = nsfeStrings(start, offset, Math.min(tracks, 32));
+                    break;
+                case "text":
+                    if (X.isDeepScan() && length) comment = nsfeStrings(start, offset, 1)[0] || "";
+                    break;
+            }
+        }
+        if (!tracks) return audioModule.finish();
+    }
+
+    if (region == 0) sVersion += " NTSC";
+    if (region == 1) sVersion += " PAL";
+    if (region == 2) sVersion += " NTSC/PAL";
+    if (chip & 1) sVersion += "#VRC6";
+    if (chip & 2) sVersion += vrc7 == 1 ? "#YM2413" : "#VRC7";
+    if (chip & 4) sVersion += "#FDS";
+    if (chip & 8) sVersion += "#MMC5";
+    if (chip & 16) sVersion += "#Namco163";
+    if (chip & 32) sVersion += "#Sunsoft5B";
+    if (chip & 64) sVersion += "#VT02+";
+
+    sOptionT(credits[0] || "", extended ? "game title: " : "");
+    if (tracks > 1) sOption(tracks, "×");
+    sOptionT(credits[1] || "", "by: ");
+    sOptionT(credits[2] || "");
+    sOptionT(credits[3] || "", "ripper: ");
+
+    // Negative times request a player default. A multi-track time table
+    // describes individual tracks, not the duration of a playlist.
+    var shown = tracks == 1 ? 1 : (X.isDeepScan() ? Math.min(tracks, 32) : 0);
+    for (var track = 0; track < shown; track++) {
+        var info = labels[track] || "";
+        if (authors[track]) info = info.append("by: " + authors[track]);
+        if (durations[track] >= 0) info = info.append("duration (declared): " + audioDurationMs(durations[track]));
+        if (fades[track] >= 0) info = info.append("fade: " + audioDurationMs(fades[track]));
+        if (info) sOption(info, tracks > 1 ? "#" + (track + 1) + " " : "");
+    }
+    if (comment) sOption(comment, "[Commentary]: ");
+    if (size) sOption(outSz(size), "sz:");
+    return audioModule.finish();
+}

@@ -1,0 +1,133 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: WOLOSZYK_ETRACKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var ofs, p = 0,
+        x = 0,
+        mp, sz = -1,
+        ords, ptns;
+    var ordp, ptnp, smpp, ornp, svd, ord, lp;
+    var xpos, ptn, o, i = 0,
+        t = 0,
+        notes, chncnt;
+    var l = 0,
+        c = "",
+        cmd;
+
+    if (X.Sz() > 0x24 && X.c("'ETracker (C) BY ESI.'", 10) ||
+        (X.Sz() > 0x4D4 && (X.c("21B384") || X.c("21B304")) && X.c("'ETracker (C) BY ESI.'", 0x4BD))) {
+        audioModule.headerGroup = 1;
+        //kudos to horsicq for helping narrow down the bad samples in modland files
+        sName = " M.J.Wołoszyk & A.Siuda's E-Tracker file (.ETC,.SAA)";
+        bDetected = 1;
+        if (X.c("21B384") || X.c("21B304")) {
+            sVersion = "&player";
+            ofs = 0x4B3
+        } else ofs = 0;
+        p = ofs;
+        x = mp = sz = 0;
+        ords = [];
+        ptns = [];
+        while (p < X.Sz() - 0x24 && X.c("'ETracker (C) BY ESI.'", p + 10)) {
+            x++; //TODO not too good for a ripper but there're multitrack files like this, iono
+            ordp = p + X.U16(p);
+            if (ordp > mp) mp = ordp;
+            ptnp = p + X.U16(p + 2);
+            if (ptnp > mp) mp = ptnp;
+            smpp = p + X.U16(p + 4);
+            if (smpp > mp) mp = smpp;
+            ornp = p + X.U16(p + 6);
+            if (ornp > mp) mp = ornp;
+            svd = ofs + X.U16(p + 6);
+            if (svd > mp) mp = svd;
+            if (sz < mp) sz = mp;
+            if (x == 1 && sz > X.Sz()) return false;
+            //_log('Track at '+Hex(p)+': ordp:'+Hex(ordp)+' ptnp:'+Hex(ptnp)+' smpp:'+Hex(smpp)+' ornp:'+Hex(ornp)+' svd:'+Hex(svd))
+            ord = lp = xpos = ptn = 0;
+            var ordl = [];
+            for (p = ordp; p < X.Sz(); p++) {
+                o = X.U8(p);
+                if (o == 0xFF) {
+                    p++;
+                    break
+                } else if (o == 0xFE) lp = ord;
+                else if (o >= 0x60) xpos = o - 0x60;
+                else {
+                    if (x == 1 && o % 3) {
+                        _log('SAAFault @' + Hex(p) + ': trk ' + x + ' pos not divisible by 3');
+                        return false
+                    }
+                    o = Util.div64(o, 3);
+                    if (x == 1 && o > 0x1F) {
+                        _log('SAAFault: trk ' + x + ' pos over 1Fh');
+                        return false
+                    }
+                    if (o > ptn) ptn = o;
+                    ord++
+                }
+                if (ord > 254) {
+                    _log('SAAFault: trk ' + x + ' pos not divisible by 3');
+                    return false
+                }
+            }
+            if (!ord) return false;
+            ords.push(++ord);
+            ptns.push(++ptn);
+            if (sz < p) sz = p;
+            p = ptnp + 12 * ptn; //a pattern record contains uint16_t pattern offsets for 6 channels
+            for (i = ptnp; i < p; i += 2) { //find if the a pattern isn't after its record (doesn't seem to ever happen)
+                if ((t = X.U16(i)) > mp - ofs) mp = ofs + t;
+                if (t < 0x1E) return false;
+            }
+            if (x == 1 && mp > X.Sz()) return false;
+            notes = -1;
+            if (t > p) { // the hard way
+                p = t + 64;
+                //parse the last pattern
+                p = ptnp;
+                notes = 0;
+                chncnt = [64, 64, 64, 64, 64, 64];
+                for (l = 0; l < 64; l++) { //lines
+                    for (c = 0; c < 6; c++) { //channels
+                        if (chncnt[c]) {
+                            chncnt[c]--;
+                            continue
+                        }
+                        while (p < X.Sz()) { //ParseChannel
+                            cmd = X.U8(p++);
+                            if (cmd >= 0xD2) {
+                                chncnt[c] -= cmd - 0xD2;
+                                break
+                            } else if (cmd >= 0x72) notes++; //set note cmd-0x72
+                            else if (cmd >= 0x52) {} //set sample cmd-0x52
+                            else if (cmd >= 0x51) break; //isn't this just if cmd == 0x51?
+                            //else if(cmd >= 0x50) {} //set ornament cmd-0x30
+                            //else if(cmd >= 0x2E) {} //set swap sample channels with "cmd > 0x2E"
+                            //else if(cmd >= 0x21) {} //set envelope cmd-0x21
+                            //else if(cmd >= 0x11) {} //set attenuation cmd-0x11
+                            //else if(cmd >= 0x0F) {} //set noise to "cmd != 0xF? 3: cmd-0xF" (so either 3 or 0!)
+                            //else {} //set tempo cmd+1
+                        }
+                    }
+                }
+            }
+            if (sz < p) sz = p;
+            if (ornp == mp)
+                if (sz < mp) sz = mp //never happens so no further parsing
+            if (smpp == mp)
+                if (sz < mp) sz = mp; //ditto
+            if (svd == mp)
+                if (sz < mp) sz = mp //ditto
+        }
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            sOption('ord:' + ords.join('+') + (lp ? ' looped' : '') + ' ptn:' + ptns.join('+') + (xpos ? ' xpos:' + xpos : '') +
+                (notes > -1 ? ' notes:' + notes : '') + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

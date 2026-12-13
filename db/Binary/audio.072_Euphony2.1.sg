@@ -1,0 +1,153 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: FUJITSU_EUPHONY2_EUX
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var t = 0,
+        p = 0,
+        trk, sz = -1,
+        txt, by, title = "";
+    var lyr, i = 0,
+        bad, len, dt, a = "";
+
+    if (X.c("'EuGH'") && X.c("'EuSH'", t = 8 + X.U32(4, _BE)) &&
+        X.c("'MThd'", t = t + 8 + X.U32(t + 4, _BE)) && X.c("'MTrk'", p = t + 8 + X.U32(t + 4, _BE))) {
+        audioModule.headerGroup = 1;
+        sName = "Fujitsu EUPHONY II/MTR module (.EUX)";
+        bDetected = 1;
+        //from here on it's just a MIDI file
+        trk = X.U16(t + 0xA, _BE); //seems it's always 100 in this format
+        sz = p;
+        txt = by = title = lyr = "";
+        for (i = 0; i < trk; i++) {
+            var readmore = 20;
+            if (!X.c("'MTrk'", p) || (i && !X.c("FF2F00", p - 3))) {
+                bad += "!badtrk" + i;
+                break
+            }
+            len = X.U32(p + 4, _BE);
+            p += 8;
+            sz = p;
+            while (readmore && p < sz + len && p < X.Sz()) {
+                readmore--;
+                dt = readVarUInt(p);
+                p += dt[0];
+                switch (X.U8(p++)) {
+                    case 0xF0:
+                    case 0xF7:
+                        t = readVarUInt(p);
+                        p += t[0] + t[1];
+                        break;
+                    case 0xFF:
+                        a = X.U8(p++);
+                        switch (a) {
+                            case 0:
+                                if (X.U8(p++) != 2) readmore = 0;
+                                else p += 4;
+                                break;
+                            case 3:
+                                t = readVarUInt(p);
+                                p += t[0];
+                                title = title.append(X.SC(p, t[1], 'SJIS'));
+                                p += t[1];
+                                break;
+                            case 2:
+                                t = readVarUInt(p);
+                                p += t[0];
+                                by = by.append(X.SC(p, t[1], 'SJIS'));
+                                p += t[1];
+                                break;
+                            case 1:
+                                t = readVarUInt(p);
+                                p += t[0];
+                                txt = txt.append(X.SC(p, t[1], 'SJIS'));
+                                p += t[1];
+                                break;
+                            case 5:
+                                t = readVarUInt(p);
+                                p += t[0];
+                                lyr = lyr.append(X.SC(p, t[1], 'SJIS'), "-");
+                                p += t[1];
+                                break;
+                            case 4:
+                            case 6:
+                            case 7:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1];
+                                break;
+                            case 0x20:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1];
+                                if (t[1] != 1) {
+                                    readmore = 0;
+                                    bad += "!badprefix@" + (p - t[0] - t[1])
+                                }
+                                break
+                            case 0x2F:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1];
+                                if (t[1])
+                                    bad += "!badEoTtag@" + (p - t[0] - t[1]);
+                                readmore = 0;
+                                break;
+                            case 0x51:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1];
+                                if (t[1] != 3) {
+                                    readmore = 0;
+                                    bad += "!badtempo@" + (p - t[0] - t[1])
+                                }
+                                break;
+                            case 0x54:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1];
+                                if (t[1] != 5) {
+                                    readmore = 0;
+                                    bad += "!badSMPTE@" + (p - t[0] - t[1])
+                                }
+                                break;
+                            case 0x58:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1];
+                                if (t[1] < 2 || t[1] > 4) {
+                                    readmore = 0;
+                                    bad += "!badtime@" + (p - t[0] - t[1])
+                                }
+                                break;
+                            case 0x59:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1];
+                                if (t[1] != 2) {
+                                    readmore = 0;
+                                    bad += "!badkey@" + (p - t[0] - t[1])
+                                }
+                                break;
+                            default:
+                                t = readVarUInt(p);
+                                p += t[0] + t[1]
+                        }
+                        break;
+                    default:
+                }
+                if ((txt != "" && by != "" && title != "") || p - sz > 0x200) readmore = 0;
+            }
+            sz += len;
+            p = sz;
+            if (p > X.Sz() && !X.isVerbose()) {
+                bad += "!short";
+                break
+            }
+        } //for..trk
+        if (bad) sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            sOptionT(title);
+            sOptionT(by, "by: ");
+            sOptionT(txt);
+            sOption((trk > 1 ? 'trk:' + trk + ' ' : '') + 'sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

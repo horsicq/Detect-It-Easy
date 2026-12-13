@@ -1,0 +1,52 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Common reader for Composer669 variants.
+function readAudioComposer669() {
+    var smp, ptn, lp, ic, i = 0,
+        ord, o;
+    var t = 0,
+        sz = -1,
+        rsmp, ssz, slps, slpe;
+
+    function is669() {
+        //from https://modland.com/pub/documents/format_documentation/Composer%20669,%20Unis%20669%20(.669).txt
+        if (!X.c("'if'") && !X.c("'JN'") || X.Sz() < 0x1F1 + 0x600)
+    return; //not easy to make the signature more deficient than this one!
+        if ((smp = X.U8(0x6E)) > 0x40 || (ptn = X.U8(0x6F)) > 0x80 || (lp = X.U8(0x70)) >= 0x80) return;
+        for (ic = 0, i = 2; i < 0x6D; i++)
+            if (isWithin(X.U8(i), 1, 31) && ++ic > 40) return;
+        for (i = ord = 0; i < 0x80; i++) { //from 71h: order list; from F1h: ptn tempos; from 171h: ptn breaks
+            if ((o = X.U8(0x71 + i)) >= ptn && o < 0xFE) return;
+            if (o < 0x80 && !(t = X.U8(0xF1 + i))) return;
+            if (t > 15 || X.U8(0x171 + i) >= 0x40) return;
+            if (o < 0xFE) ord++;
+        }
+        sz = 0x1F1 + smp * 0x19 + ptn * 0x600;
+        if (X.Sz() < sz) return;
+        for (i = rsmp = 0; i < smp; i++) { //smp filename may have custom messages (the lunar forest), but too rarely
+            ssz = X.U32(0x1FE + i * 0x19);
+            slps = X.U32(0x202 + i * 0x19);
+            slpe = X.U32(0x206 + i * 0x19);
+            if (ssz) rsmp++;
+            else continue;
+            if (ssz > 0x4000000) return; //a sanity check from openmpt
+            if ([0xFFFFF, 0xF0FFFF, 0xFFFFFFFF].indexOf(slps) < 0 && slps > ssz) return;
+            if ([0xFFFFF, 0xF0FFFF, 0xFFFFFFFF].indexOf(slpe) < 0 && (slpe > ssz || slpe < slps)) return;
+            sz += ssz;
+        }
+        return true
+    }
+    if (is669()) {
+        sName = (X.c("'if'") ? "Renaissance's Composer 669" :
+            "Jason 'JsNO BAR----' Nunn's UNIS 669 Composer") + " module (.669)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            t = X.SC(0x02, 36, 'CP850').trim(); //the seemingly most-used encoding for'em
+            t = t.appendS(X.SC(0x26, 36, 'CP850').trim(), ' ');
+            t = t.appendS(X.SC(0x4A, 36, 'CP850').trim(), ' ');
+            sOption(t);
+            sOption('ord:' + ord + (lp ? ' loop:' + lp : '') + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

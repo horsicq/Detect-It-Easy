@@ -1,0 +1,27 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/Promizer01Format.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "Promizer 0.1 module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 1790) return "";
+    var orders = X.U16(248, _BE) / 4;
+    var patterns = X.U32(762, _BE) / 1024;
+    if (!orders || orders > 128 || orders % 1 || !patterns || patterns > 64 || patterns % 1) return "";
+    var bytes = npSamples(0, 31, 8, "compressed");
+    if (bytes <= 0 || 766 + patterns * 1024 + bytes > X.Sz()) return "";
+    var highest = 0;
+    for (var p = 250; p < 762; p += 4) {
+        var index = X.U32(p, _BE) / 1024;
+        if (index % 1) return "";
+        highest = Math.max(index, highest);
+    }
+    if (highest + 1 != patterns) return "";
+    for (p = 766; p < 1790; p += 4) {
+        var period = (~X.U16(p, _BE)) & 4095;
+        if (period && (period < 108 || period > 907)) return "";
+    }
+    return npInfo(-1, orders, patterns, bytes);
+}

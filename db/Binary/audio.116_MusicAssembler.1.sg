@@ -1,0 +1,56 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: GIESEN_MUSICASM
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var x = 0,
+        ptn, vp, ptns, ord, ch, p = 0;
+    var i = 0,
+        ch_, ord_, j = 0,
+        t = 0,
+        insp, ins;
+
+    if (X.c("'sa-team 89a'10610A6108610678006000", 0x16C) &&
+        X.c("'dynamite89'", 0x234) && isWithin(X.U16(0x50A, _BE), 0, 15)) {
+        audioModule.headerGroup = 2;
+        sName = "O.Giesen & M.Swagerman's Music Assembler module (.MA)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            //ref https://web.archive.org/web/20071010162252/http://www.exotica.org.uk/tunes/formats/ma/ma_v0.zip / ma_fmt.txt
+            x = ptn = 0;
+            vp = [];
+            ptns = [];
+            ord = [];
+            ch = [];
+            for (p = 0x4B0, i = 0; i < 40; i++, p += 2) vp[i] = 0x622 + X.U16(p, _BE);
+            for (i = 0; i < 40; i += 4) {
+                ch_ = ord_ = 0;
+                for (j = i; j < i + 4 && j < 40; j++)
+                    if (X.U8(vp[j]) != 0xFE) ch_++;
+                if (ch_) {
+                    for (j = i, p = vp[j]; j < i + 4 && p < X.Sz(); p += 2)
+                        if ((t = X.U8(p)) == 0xFE) break;
+                        else if (t == 0xFF) j++;
+                    else {
+                        ord_++;
+                        if (ptns.indexOf(t) < 0) ptns.push(t)
+                    }
+                    if (ord_) {
+                        x++;
+                        ord.push(ord_)
+                    }
+                    ch.push(ch_)
+                }
+            }
+            if (x > 1) sOption(x, '×');
+            insp = 0x622 + X.U32(0x5B6, _BE);
+            ins = Util.divu64(vp[0] - insp, 0x18);
+            sOption('ch:' + ch.join('/') + ' ord:' + ord.join('+') + ' ptn:' + ptns.length + ' ins:' + ins + ' sz:' + outSz(
+                0x622 + X.U32(0x5AE, _BE)))
+        }
+    }
+    return audioModule.finish();
+}

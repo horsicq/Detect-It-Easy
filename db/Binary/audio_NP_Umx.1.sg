@@ -1,0 +1,74 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ModuleConverter/Formats/UmxFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "Unreal music package (.UMX)");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 64 || !X.c("C1832A9E")) return "";
+    var version = X.U16(4, _LE);
+    var names = X.U32(12, _LE);
+    var table = X.U32(16, _LE);
+    var exports = X.U32(20, _LE);
+    var p = X.U32(24, _LE);
+    var imports = X.U32(32, _LE);
+    var limit = X.Sz();
+    if (!names || !exports || table < 36 || p < 36 || imports < 36 ||
+        table >= limit || p >= limit || imports >= limit) return "";
+
+    // Unreal's compact index uses a sign bit and 6 data bits in the first byte.
+    function index() {
+        if (p >= limit) return null;
+        var first = X.U8(p++);
+        var value = first & 63;
+        var more = first & 64;
+        var multiplier = 64;
+        for (var i = 0; more && i < 4; i++) {
+            if (p >= limit) return null;
+            var next = X.U8(p++);
+            if (i == 3 && next > 31) return null;
+            value += (next & 127) * multiplier;
+            multiplier *= 128;
+            more = next & 128;
+        }
+        return first & 128 ? -value : value;
+    }
+
+    if (index() === null || index() === null) return "";
+    if (version >= 60) p += 4;
+    if (index() === null) return "";
+    p += 4;
+    var size = index();
+    var object = index();
+    if (!(size > 0) || !(object >= 36) || object + size > limit) return "";
+    limit = object + size;
+    p = object + (version < 40 ? 24 : version < 60 ? 16 : 0);
+    if (index() === null) return "";
+    var typeIndex = index();
+    if (typeIndex === null || typeIndex < 0 || typeIndex >= names || typeIndex > 4096) return "";
+    if (version > 61) p += 4;
+    var length = index();
+    if (!(length > 0) || p + length > limit) return "";
+
+    // Require both the declared format name and the matching embedded header.
+    var type;
+    for (var i = 0; i <= typeIndex; i++) {
+        if (table >= X.Sz()) return "";
+        var count = version >= 64 ? X.U8(table++) : X.SA(table, Math.min(64, X.Sz() - table)).length + 1;
+        if (!count || count > 64 || table + count + 4 > X.Sz() || X.U8(table + count - 1)) return "";
+        if (i == typeIndex) type = X.SA(table, count).toUpperCase();
+        table += count + 4;
+    }
+    if (type == "S3M" && length >= 4 && X.c("'IMPM'", p)) type = "IT";
+    var valid = (type == "IT" && length >= 4 && X.c("'IMPM'", p)) ||
+        (type == "S3M" && length >= 48 && X.c("'SCRM'", p + 44)) ||
+        (type == "XM" && length >= 38 && X.c("'Extended Module: '", p) && X.U8(p + 37) == 26) ||
+        (type == "MOD" && length >= 1084 && (X.c("'M.K.'", p + 1080) || X.c("'M!K!'", p + 1080))) ||
+        (type == "WAV" && length >= 12 && X.c("'RIFF'........'WAVE'", p)) ||
+        (type == "MP2" && length >= 4 && (X.U16(p, _BE) & 0xfff6) == 0xfff4);
+    if (!valid) return "";
+    sVersion = String(version);
+    if (X.isVerbose()) sOption(type, "embedded format: ");
+    return npInfo(-1);
+}

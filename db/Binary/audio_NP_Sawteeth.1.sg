@@ -1,0 +1,122 @@
+// Detect It Easy: detection rule file
+// https://github.com/neumatho/NostalgicPlayer/blob/main/Source/Agents/Players/Sawteeth/SawteethWorker.cs
+meta("audio", "Sawteeth module (.ST)");
+
+function detect() {
+    var size = Binary.getSize();
+    if (size < 10) return;
+
+    var text = Binary.compare("'SWTT'");
+    if (!text && !Binary.compare("'SWTD'")) return;
+
+    // SWTT stores decimal fields on separate lines, with optional comments.
+    // Read only a small prefix unless the full song structure is requested.
+    var lines, line = 1, offset = 4;
+    if (text) {
+        var limit = Math.min(size, Binary.isVerbose() ? 65536 : 2048);
+        lines = Binary.read_utf8String(0, limit).split(/\r?\n/);
+        if (lines[0] !== "SWTT") return;
+    }
+
+    function number(width) {
+        if (text) {
+            while (line < lines.length) {
+                var value = lines[line++].trim();
+                if (value === "" || value.slice(0, 2) === "//") continue;
+                if (!/^\d{1,10}$/.test(value) || +value >= Math.pow(256, width)) return -1;
+                return +value;
+            }
+            return -1;
+        }
+        if (offset + width > size) return -1;
+        offset += width;
+        return width === 1 ? Binary.read_uint8(offset - 1) : Binary.read_uint16(offset - 2, true);
+    }
+
+    function skip(count, width) {
+        if (!text) {
+            offset += count * width;
+            return offset <= size;
+        }
+        for (var i = 0; i < count; i++) {
+            if (number(width) < 0) return false;
+        }
+        return true;
+    }
+
+    function name() {
+        if (text) return line < lines.length - 1 ? lines[line++].trim() : "";
+        var start = offset;
+        while (offset < size && offset - start < 300) {
+            var c = Binary.read_uint8(offset++);
+            if (c === 0 || c === 10) return Binary.read_utf8String(start, offset - start - 1).trim();
+        }
+        offset = size;
+        return "";
+    }
+
+    var version = number(2);
+    if (version < 0 || version > 1200) return;
+    if (version >= 900 && number(2) < 1) return;
+    var channels = number(1);
+    if (channels < 1 || channels > 12) return;
+    if (!skip(2, 1)) return;
+    var length = number(2);
+    if (length < 1 || length > 8192) return;
+    var loopFields = version < 910 ? 0 : (version < 1200 ? 1 : 2);
+    if (!skip(loopFields, 2) || size - offset < 3 * length) return;
+
+    bDetected = true;
+    sVersion = "v" + (version / 1000).toFixed(2);
+    if (Binary.isVerbose()) {
+        sOption(text ? "text" : "binary");
+        sOption(channels, "ch: ");
+        readCredits();
+    }
+
+    return result();
+
+    // Names follow every sequence, part, instrument and breakpoint. Treat any
+    // incomplete optional section as unavailable and keep the format result.
+    function readCredits() {
+        if (!skip(3 * length, 1)) return;
+        var i, steps;
+        for (i = 1; i < channels; i++) {
+            if (!skip(2, 1)) return;
+            steps = number(2);
+            if (steps < 1 || steps > 8192 || !skip(loopFields, 2) || !skip(3 * steps, 1)) return;
+        }
+        var parts = number(1);
+        if (parts < 1) return;
+        for (i = 0; i < parts; i++) {
+            if (number(1) < 1) return;
+            steps = number(1);
+            if (steps < 1 || !skip(3 * steps, 1)) return;
+        }
+        var instruments = number(1);
+        if (instruments < 1 || instruments === 255) return;
+        sOption(parts, "parts: ");
+        sOption(instruments, "instruments: ");
+        for (i = 0; i < instruments; i++) {
+            // The filter and amplitude envelopes are pairs of time and level.
+            for (var envelope = 0; envelope < 2; envelope++) {
+                var points = number(1);
+                if (points < 1 || !skip(2 * points, 1)) return;
+            }
+            if (!skip(7, 1) || number(1) < 1) return;
+            steps = number(1);
+            if (steps < 1) return;
+            if (version < 900) {
+                steps &= 127;
+            } else {
+                var loop = number(1);
+                if (loop < 0 || loop >= steps) return;
+            }
+            if (!steps || !skip(steps * 2, 1)) return;
+        }
+        var breaks = number(1);
+        if (breaks < 0 || !skip(2 * breaks, 4)) return;
+        sOption(name(), "title: ");
+        sOption(name(), "author: ");
+    }
+}

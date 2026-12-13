@@ -1,0 +1,47 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: ALTAR_ONYXMUSICFILE
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var ch, ptn, ord, title = "",
+        sn, smp, smpsz;
+    var i = 0,
+        t = 0,
+        p = 0,
+        sz = -1;
+
+    if (X.c("'Onyx Music File'1A0001") && X.c("80808080", 0x18E)) {
+        audioModule.headerGroup = 2;
+        // ref ftp://http.modland.com/pub/documents/format_documentation/Onyx%20Music%20File%20(.omf).txt
+        sName = "Altar/Onyx's Onyx Music File (.OMF)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            ch = X.U8(0x192) + 1;
+            ptn = X.U8(0x193) + 1;
+            ord = X.U8(0x194) / 2 + 1;
+            title = X.SA(0x195, 0x1F).trim();
+            sn = [];
+            smp = smpsz = 0;
+            for (i = 0; i < 31; i++) {
+                t = X.SA(0x1B4 + i * 0x1C, 21).trim();
+                if (t.length) sn.push(t);
+                t = X.U16(0x1CC + i * 0x1C);
+                if (t) {
+                    smpsz += t;
+                    smp++
+                }
+            }
+            for (i = 0, p = 0x51A; i < ptn; i++) p += 3 + X.U8(p + 2) * 0x100;
+            sz = p + smpsz + smp * 3;
+            for (i = 0; i < smp; i++) p += 3 + X.U16(p + 1);
+            if (p != sz) sVersion = 'malformed!badsmpcnk';
+            sOptionT(title);
+            sOptionT(addEllipsis(sn.filter(funSampleName).join(' ')), 'smp/msg:"', '"');
+            sOption('ch:' + ch + ' ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

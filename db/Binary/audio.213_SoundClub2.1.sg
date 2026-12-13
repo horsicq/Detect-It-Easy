@@ -1,0 +1,52 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: BLUEMOON_SOUNDCLUB_SN2
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var sz = -1,
+        lp, tx, tpb, bpms, tempop, p = 0;
+    var ord, ptn, ins, end, hkhd, hksz;
+
+    if (X.c("'SN2'") && isWithin(X.U32(0x13), 0, 0x78) && isWithin(X.U32(0x17), 1, 30) && isWithin(X.U32(0x1B), 1, 30) &&
+        X.c("'NAM'", 0x1F) && X.c("'SEQ'", 0x26 + X.U32(0x22))) {
+        audioModule.headerGroup = 2;
+        sName = "Bluemoon's Sound Club for Windows module (.SN2)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(addEllipsis(X.SA(0x26, X.U32(0x22))));
+            sz = X.U32(3) + 7;
+            lp = X.U32(0x0F);
+            tx = X.U32(0x13);
+            tpb = X.U32(0x17);
+            bpms = X.U32(0x1B);
+            //TODO instead of a quartic approximated curve, find out the actual calculation lol
+            tempop = Math.round(200 - tx * (4.27246 - tx * (0.0603477 + tx * (-0.000453202 + 1.33871 * tx / 1000000))));
+            p = 0x26 + X.U32(0x22);
+            ord = ptn = ins = 0;
+            end = false;
+            while (!end && p < X.Sz()) {
+                hkhd = X.SA(p, 3);
+                hksz = X.U32(p + 3);
+                p += 7;
+                switch (hkhd) {
+                    case 'PAT':
+                        ptn++;
+                        break;
+                    case 'SEQ':
+                        ord = Util.divu64(hksz, 4);
+                        break;
+                    case 'INS':
+                        ins++;
+                        break;
+                }
+                p += hksz
+            }
+            sOption('rhythm:' + tpb + '/' + bpms + ' tempo: ' + tempop + '% ord:' + ord + (lp ? ' lp:' + lp : '') +
+                ' ptn:' + ptn + ' ins:' + ins + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

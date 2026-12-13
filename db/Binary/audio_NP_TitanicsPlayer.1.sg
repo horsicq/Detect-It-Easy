@@ -1,0 +1,27 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/TitanicsPlayerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "Titanics Player module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 184) return "";
+    var bytes = 0;
+    for (var p = 0; p < 180; p += 12) {
+        var address = X.U32(p, _BE);
+        var length = X.U16(p + 4, _BE);
+        var start = X.U16(p + 8, _BE);
+        var loop = X.U16(p + 10, _BE);
+        if ((address && address < 180) || address > X.Sz() || X.U16(p + 6, _BE) > 64) return "";
+        if (length > 32768 || !loop || loop > length + 1 || (length ? start >= length : start != 0)) return "";
+        bytes += length * 2;
+    }
+    if (bytes < 4) return "";
+    for (p = 180; p + 2 <= Math.min(436, X.Sz()); p += 2) {
+        var entry = X.U16(p, _BE);
+        if (entry == 65535 && p > 180) return npInfo(-1, (p - 180) / 2, 0, bytes);
+        if (entry < 180 || entry >= X.Sz()) return "";
+    }
+    return "";
+}

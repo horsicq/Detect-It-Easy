@@ -1,0 +1,25 @@
+// Detect It Easy: detection rule file
+// Layout reference: NostalgicPlayer, Source/Agents/ModuleConverters/ProWizardConverter/Formats/EurekaPackerFormat.cs
+// Copyright (c) 2023 Thomas Neumann. MIT license in audio_np_pw.
+meta("audio", "Eureka Packer module");
+
+if (typeof npInfo != "function") includeScript("audio_np_pw");
+
+function detect() {
+    if (X.Sz() < 1092) return "";
+    var data = X.U32(1080, _BE);
+    if (data < 1092 || data > X.Sz() || X.U8(951) > 127) return "";
+    if (X.Sz() >= 1468 && (X.c("'MTN'00", 1464) || X.c("'IT10'", 1464))) return "";
+    var orders = X.U8(950);
+    var patterns = npPatterns(952, orders, 64);
+    if (!patterns || orders > 127 || 1084 + 8 * patterns > data) return "";
+    var bytes = npSamples(42, 31, 30, "standard");
+    if (bytes <= 0 || data + bytes > X.Sz()) return "";
+    var previous = 1084 + 8 * patterns;
+    for (var i = 0; i < patterns * 4; i++) {
+        var address = X.U16(1084 + 2 * i, _BE);
+        if (address < previous || address >= data) return "";
+        previous = address;
+    }
+    return npInfo(0, orders, patterns, bytes);
+}

@@ -1,0 +1,71 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: TWICE_ARTOFNOISE
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var ch, id, p = 0,
+        t = 0,
+        a = "",
+        d, c = "";
+    var ord, ptn, ins, hkhd, hksz, i = 0,
+        o;
+
+    if (X.c("'AON4'") || X.c("'AON8'")) {
+        audioModule.headerGroup = 1;
+        // https://www.exotica.org.uk/wiki/Art_of_Noise
+        sName = "Bastian 'Twice' Spiegel's Art of Noise/Chorus module (.AON)";
+        bDetected = 1;
+        ch = X.U8(3) - 0x30;
+        if (X.isVerbose()) {
+            id = X.SA(4, 0x2A);
+            p = 0x2E; //header skipped
+            t = a = d = c = '';
+            ord = ptn = ins = 0;
+            while (p < X.Sz()) {
+                if (X.U8(p) == 0x3F) {
+                    p += (4 - p) & 3;
+                    break
+                }
+                hkhd = X.readBytes(p, 4);
+                if (charStat(hkhd, 1).indexOf('allasc') < 0) break;
+                hkhd = decEncoding(hkhd, CP437);
+                hksz = X.U32(p + 4, _BE);
+                p += 0x08;
+                switch (hkhd) {
+                    case 'NAME':
+                        t = X.SC(p, hksz, 'CP1252');
+                        break;
+                    case 'AUTH':
+                        a = X.SC(p, hksz, 'CP1252');
+                        break;
+                    case 'DATE':
+                        d = X.SC(p, hksz, 'CP1252');
+                        break;
+                    case 'RMRK':
+                        c = X.SC(p, hksz, 'CP1252');
+                        break;
+                    case "PLST":
+                        ord = hksz;
+                        for (i = 0; i < ord; i++)
+                            if ((o = X.U8(p + i) + 1) > ptn) ptn = o;
+                        break;
+                    case 'WLEN':
+                        for (i = 0; i < (hksz >> 2); i += 4)
+                            if (X.U32(p + i, _BE)) ins++;
+                        break;
+                }
+                p += hksz;
+            }
+            sOptionT(t);
+            sOptionT(a, "by: ");
+            sOptionT(d, "on: ");
+            sOption(id, "in: ");
+            sOption(addEllipsis(c.trim(), 0xA0));
+            sOption('ch:' + ch + ' ord:' + ord + ' ptn:' + ptn + ' ins:' + ins + ' sz:' + outSz(p))
+        }
+    }
+    return audioModule.finish();
+}

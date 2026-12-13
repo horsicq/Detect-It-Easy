@@ -1,0 +1,36 @@
+// Detect It Easy: detection rule file
+// Format reference: https://github.com/neumatho/NostalgicPlayer/blob/2d3b78b4479d4952a810b04b0aef12931b23d587/Source/Ports/LibXmp/Loaders/Coco_Load.cs
+
+meta("audio", "Coconizer module (.COCO)");
+
+function detect() {
+    if (X.Sz() < 64 || (X.U8(0) != 0x84 && X.U8(0) != 0x88)) return;
+    var channels = X.U8(0) & 63;
+    var instruments = X.U8(21), orders = X.U8(22), patterns = X.U8(23);
+    var sequence = X.U32(24, _LE), patternData = X.U32(28, _LE);
+    if (!instruments || instruments > 100 || !orders || !patterns) return;
+    if (sequence < 32 + 32 * instruments || sequence > 0x100000 ||
+        patternData <= sequence + orders || patternData > 0x100000 ||
+        patternData + 256 * patterns * channels > X.Sz()) return;
+    if (X.fSig(1, 20, "0D") < 0 || X.U8(sequence + orders) != 255) return;
+
+    for (var i = 0; i < orders; i++) {
+        if (X.U8(sequence + i) >= patterns) return;
+    }
+    for (var p = 32; p < 32 + 32 * instruments; p += 32) {
+        var offset = X.U32(p, _LE), length = X.U32(p + 4, _LE);
+        var volume = X.U32(p + 8, _LE);
+        var start = X.U32(p + 12, _LE), loop = X.U32(p + 16, _LE);
+        if (offset < 64 || offset > 0x100000 || length > 0x100000 ||
+            offset + length > X.Sz() || volume > 255 || start > 0x100000 ||
+            loop > 0x100000 || (start && start + loop > length + 1)) return;
+    }
+
+    bDetected = true;
+    if (X.isVerbose()) {
+        sOptionT(X.SA(1, 20).split("\r")[0], "title: ");
+        sOption("ch:" + channels + " orders:" + orders + " patterns:" + patterns +
+                " instruments:" + instruments);
+    }
+    return result();
+}

@@ -1,0 +1,58 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: BETRAYAL_JAMCRACKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var smp, allsmpsz, k = 0,
+        l = 0,
+        ord, ptns, ptn;
+    var ptn0, trkdtsz, addlns, sz = -1,
+        bad;
+
+    function isJamCracker() {
+        //ref https://github.com/tonioni/WinUAE/blob/master/prowizard/rippers/JamCracker.c
+        if (!X.isHeuristicScan() && !X.c("'BeEp'")) return false;
+        smp = X.U8(5);
+        if (!smp || (smp > 0x1F)) return false;
+        if (X.U8(6 + smp * 40) > 0) return false;
+        allsmpsz = 0;
+        for (k = 0; k < smp; k++) {
+            l = X.U32(38 + k * 40, _BE);
+            if (!l || (l > X.Sz())) return false;
+            allsmpsz += l;
+        }
+        ord = X.U16(6 + smp * 40, _BE);
+        if (ord > 0xFF) return false;
+        ptns = 6 + smp * 40 + 2;
+        ptn = X.U16(ptns + ord * 6, _BE);
+        if (ptn > 0xFF) return false;
+
+        ptn0 = X.U32(ptns + 2, _BE);
+        ptns += ord * 6;
+        trkdtsz = X.U32(ptns - 4, _BE) - ptn0;
+        addlns = X.U8(ptns - 5) * 4 * 8;
+        sz = ptns + 2 + ptn * 2 + allsmpsz + trkdtsz + addlns; //doesn't include the Xag tags
+        return true
+    }
+    if (isJamCracker()) {
+        sName = "Gemmel & Xag/Betrayal's JamCracker/Pro module (.JAM,.JC)";
+        bDetected = 1;
+        bad = "";
+        if (X.isHeuristicScan()) {
+            if (sz + 19 == X.Sz()) { //obviously not for rippers
+                sVersion = "v1.0a (Xag)";
+                if (X.isVerbose()) sOptionT(X.SA(sz, 19)); //this version adds these
+                sz += 19;
+            }
+            if (!X.c("'BeEp'")) bad = bad.addIfNone("!badsig");
+        }
+        if (sz > X.Sz()) bad = bad.addIfNone("!short");
+        if (bad != "") sVersion = sVersion.appendS("malformed" + bad, "/");
+        if (X.isVerbose())
+            sOption("ord:" + ord + " ptn:" + ptn + " smp:" + smp + " sz:" + outSz(sz));
+    }
+    return audioModule.finish();
+}
