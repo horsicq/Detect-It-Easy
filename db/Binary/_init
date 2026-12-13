@@ -17,3 +17,43 @@ Binary.getSize = function () {
 }
 
 includeScript("read");
+
+// The tracker signatures share a first-match policy within this scan object.
+// Independent waveform rules and parallel heuristic results remain eligible.
+var audioModule = {
+    matched: false,
+    headerGroup: 0,
+    certificate: null,
+
+    eligible: function (group) {
+        if (this.matched || (group && this.headerGroup === group)) return false;
+        return !this.isCertificate();
+    },
+
+    isCertificate: function () {
+        if (this.certificate === null) this.certificate = this.checkCertificate();
+        return this.certificate;
+    },
+
+    checkCertificate: function () {
+        // Preserve the WIN_CERTIFICATE exclusion from the original module scanner.
+        if (X.Sz() < 10 || !X.c("00 02 02 00 30", 4)) return false;
+        var size = X.U32(0, _LE);
+        if (size > X.Sz()) return false;
+        var pos = 9;
+        var length = X.U8(pos++);
+        if (length === 0x80) return false;
+        if (length > 0x80) {
+            var count = length & 0x7f;
+            if (count > 4 || pos + count > size) return false;
+            length = 0;
+            while (count--) length = length * 256 + X.U8(pos++);
+        }
+        return length > 0 && length + pos <= size && X.c("06 09 2A 86 48 86 F7 0D 01 07 02", pos);
+    },
+
+    finish: function () {
+        if (bDetected) this.matched = true;
+        return result();
+    }
+};

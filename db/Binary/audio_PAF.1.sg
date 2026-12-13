@@ -1,14 +1,28 @@
 // Detect It Easy: detection rule file
 // Author: BJNFNE <bjnfne@web.de>
-// Created with Audiacity
-
-// https://www.filetypeadvisor.com/extension/paf
+// https://github.com/libsndfile/libsndfile/blob/master/src/paf.c
 meta("audio", "Ensoniq PARIS (.PAF)");
 
 function detect() {
-    if (Binary.compare("20'paf'00000000000000000000AC44")) {
-        bDetected = true;
-    }
+    if (X.Sz() < 2048) return false;
+    var order;
+    if (X.c("20'paf'")) order = _BE;
+    else if (X.c("'fap'20")) order = _LE;
+    else return false;
 
+    // The sample byte order is independent of the header byte order.
+    if (X.U32(4, order) !== 0 || X.U32(8, order) > 1) return false;
+    var rate = X.U32(12, order), codec = X.U32(16, order), channels = X.U32(20, order);
+    if (!rate || codec > 2 || !channels || channels > 1024) return false;
+    bDetected = true;
+    if (X.isVerbose()) {
+        var bits = [16, 24, 8][codec];
+        sOption(rate + ' Hz, ' + channels + ' ch, ' + bits + '-bit PCM');
+        // 24-bit PAF stores ten frames in padded blocks.
+        var block = channels * (codec === 1 ? 32 : bits / 8);
+        var bytes = X.Sz() - 2048;
+        if (bytes && bytes % block === 0)
+            sOption(audioDurationMs(bytes / block * (codec === 1 ? 10 : 1) * 1000 / rate), 'duration:');
+    }
     return result();
 }

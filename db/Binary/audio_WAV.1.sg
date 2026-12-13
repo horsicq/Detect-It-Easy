@@ -11,17 +11,11 @@ function detect() {
 
 	const debug = 0;
 
-	var
-		p = 0xC, e = _BE,
-		labl = [], txts = [],
-		dcsamples = cue = 0,
-		nFormat = nRate = nChannels = nBPS = 0,
-		dur = -1, sz = -1,
-		lp = 0,
-		fmtsz = 0, datasz = 0,
-		hksz = 4,
-		hkhd = "", title = "", dt = "", by = "", genre = "", cms = "", cmt = "", cop = "", sft = "",
-		end = false, checklist = [false, false, false];
+	var p = 0xC, e = _BE, fileSize = X.Sz(), verbose = X.isVerbose();
+	var nFormat = 0, nRate = 0, nChannels = 0, nBPS = 0, nBlockSize = 0;
+	var fmtOffset = 0, fmtsz = 0, datasz = 0, dcsamples = 0, completeData = true;
+	var sz = -1, hkhd = "", hksz = 0, lp = 0;
+	var lists = [], checklist = [false, false, false];
 	if (X.Sz() < 36) return;
 	if(X.c("'RIFF'........'WAVE'")) e = _LE;
 	else if(X.c("'RIFX'........'WAVE'")) e = _BE;
@@ -38,13 +32,18 @@ function detect() {
 	}
 	if(sz-8 >= X.Sz() && X.c("'NXBF'",0x24)) sz = X.Sz();
 	if(debug) var chunks = "";
-	while (p < X.Sz() && p < sz) {
+	while (p + 8 <= fileSize && p + 8 <= sz) {
 		hkhd = X.SA(p, 4);
 		hksz = X.U32(p + 4, e);
 		if(debug) chunks += " " + hkhd + " [" + Hex(hksz) + "] @" + Hex(p);
 		p += 8;
 		switch (hkhd) {
-			case "fmt ": checklist[0] = true; fmtsz = hksz;
+			case "fmt ":
+				if (hksz < 16 || p + 16 > Math.min(fileSize, sz)) return;
+				if (checklist[0] || p + hksz > Math.min(fileSize, sz)) completeData = false;
+				fmtOffset = p;
+				checklist[0] = true;
+				fmtsz = hksz;
 				nFormat = X.U16(p, e);
 				nChannels = X.U16(p + 2, e);
 				nRate = X.U32(p + 4, e);
@@ -58,7 +57,7 @@ function detect() {
 				case 0x0001: if((nBPS & 7) || !isWithin(nBPS, 8,32)) return;  sVersion = "Microsoft PCM"
 					+ (nBPS == 32? "32_le": nBPS == 24? "24_le": nBPS == 16? "16":"8U") +" (uncompressed)";
 					break;
-				case 0x0002:
+				case 0x0002: sVersion = "Microsoft ADPCM";
 					if(nBPS == 4) { if(msadpcm_check_coefs(p+0x14) < 0) { if(debug)_l2r('wav',2,'coefs are off'); return } }
 					else if(nBPS == 16 && nBlockSize == 2*nChannels && sz >= 0x14-8) sVersion = "MS-IMA ADPCM";
 					else sVersion = "Microsoft ADPCM";
@@ -336,60 +335,43 @@ function detect() {
 				}
 				break;
 
-			case "fact": dcsamples = X.U32(p, _LE); break; //the uncompressed (factual?) file size?
-
-			case "data": checklist[1] = true; datasz = hksz;
-				if (nBPS && nFormat == 1 && !(nBPS % 8)) {
-					var nmSeconds = Math.round(X.U32(p - 4, e) / (nBPS >> 3) / nRate / nChannels * 10000) / 10;
-					dur = new Date(nmSeconds).toISOString().substr(11, 8);
+			case "fact":
+				if (hksz >= 4 && p + hksz <= sz && p + hksz <= fileSize) {
+					dcsamples = X.U32(p, e);
+					if (dcsamples == 0xFFFFFFFF) dcsamples = 0;
 				}
 				break;
 
-			case "cue":
-				var q = p + 4,
-					hhd = "", hsz = 0;
-				while (q < p + hksz && q < X.Sz()) {
-					hhd = X.SA(q, 4);
-					hsz = X.U32(q+4, _LE);
-					q += 8;
-					if(hhd == 'data') cue++;
-					q += hsz + hsz & 1;
-				}
+			case "data":
+				if (checklist[1] || p + hksz > sz || p + hksz > fileSize) completeData = false;
+				checklist[1] = true;
+				datasz = hksz;
 				break;
 
 			case "cmnt":
-				cmt = cmt.appendS(X.SC(p+2,hksz-8,'SJIS'),'\n'); //gamerip stuff, so Japanese
-				break;
-
-			case "LIST": case "list": // lowercase non-standard but there are such files...
-				if(["INFO","ADTL"].includes(X.SA(p,4).toUpperCase())) {
-					var q = p + 4,
-						hhd = "", hsz = 0;
-					while (q < p + hksz && q < X.Sz()) {
-						hhd = X.SA(q, 4);
-						hsz = X.U32(q+4, _LE);
-						q += 8;
-						switch (hhd) {
-							case "INAM": title = X.SC(q,hsz,'CP1252'); break;
-							case "IART": by = X.SC(q,hsz,'CP1252'); break;
-							case "ICMS": cms = X.SC(q,hsz,'CP1252'); break;
-							case "ICOP": cop = X.SC(q,hsz,'CP1252'); break;
-							case "ICRD": dt = X.SC(q,hsz,'CP1252'); break;
-							case "ISFT": sft = X.SC(q,hsz,'CP1252'); break;
-							case "IGNR": genre = X.SC(q,hsz,'CP1252'); break;
-							case "ICMT": cmt = cmt.appendS(X.SC(q,hsz,'CP1252'),'\n'); break;
-							case "labl": labl.push(X.SC(q+4,hsz-4,'CP1252').trim()); break;
-							case "ltxt": txts.push(X.SC(q+0x14,hsz-0x14, X.SA(q+0x12,2)).trim()); break;
-						}
-						hsz += hsz & 1;
-						q += hsz
-					}
+			case "LIST":
+			case "list":
+				// Defer text reads until both fmt and data have been recognized.
+				if (verbose && lists.length < 16 && p + hksz <= sz && p + hksz <= fileSize) {
+					lists.push({ id: hkhd, offset: p, size: hksz });
 				}
 				break;
-			case "smpl": lp = X.U32(p+0x1C, e); break;
-			case "wsmp": lp = X.U32(p+0x10, e); break;
-			case "ctrl": lp = (X.I32(p, e) ? 1 : 0); break;
-			case "NXBF": hksz = X.U32(p, e); p += 4; ch += '/'+X.U32(p+0xC, e); lp = X.I32(0x10, e) >= 0 ? 1 : 0; break;
+			case "smpl":
+				if (hksz >= 0x20 && p + hksz <= Math.min(fileSize, sz)) lp = X.U32(p + 0x1C, e);
+				break;
+			case "wsmp":
+				if (hksz >= 0x14 && p + hksz <= Math.min(fileSize, sz)) lp = X.U32(p + 0x10, e);
+				break;
+			case "ctrl":
+				if (hksz >= 4 && p + hksz <= Math.min(fileSize, sz)) lp = X.I32(p, e) ? 1 : 0;
+				break;
+			case "NXBF":
+				if (hksz >= 4 && p + 4 <= Math.min(fileSize, sz)) {
+					hksz = X.U32(p, e);
+					p += 4;
+					lp = X.I32(0x10, e) >= 0 ? 1 : 0;
+				}
+				break;
 			case "JUNK": checklist[2] = true; break
 		}
 		hksz += hksz & 1; //align
@@ -398,13 +380,13 @@ function detect() {
 
 	if(!checklist[0] || !checklist[1]) return;  bDetected = true;
 	sVersion += e == _LE? "/le": "/be";
-	fact = Math.round(dcsamples / 0x100000);
+	var fact = Math.round(dcsamples / 0x100000);
 
 	function is_ue4_msadpcm() {
 		if(!extIs('adpcm')) return; //TODO tighten it enough that it can tell em apart
 		function is_ue4_blocks() {
 			var maxj = Math.min(10*nBlockSize, datasz);
-			for(j=0; j < maxj; j += nBlockSize) {
+			for(var j=0; j < maxj; j += nBlockSize) {
 				var coefs = X.U8(j), scale = X.U16(j+1, _LE);
 				if(coefs > 7) return; 
 				if(nBlockSize == 0x200) { if(scale == 0x00E6 && coefs != 0) return }
@@ -423,17 +405,89 @@ function detect() {
 
 	if (debug) if (chunks != "") _l2r('riff-wave',0,'chunks: ['+chunks+']');
 
-	if(X.isVerbose()) {
-		sOptionT(addEllipsis(title)); sOptionT(dt, 'created: '); sOptionT(addEllipsis(by),'by: ');
-		sOptionT(genre, 'genre: '); sOptionT(addEllipsis(sft), 's/w: '); sOptionT(addEllipsis(cms), 'cms.by: ');
-		sOptionT(cop, '©'); sOption(addEllipsis(cmt.trim()),'cmt: "', '"');
-		if(labl.length) sOptionT(addEllipsis(labl.filter(function(x){return x.length>0}).join('; ')),'labels: "', '"');
-		if(txts.length) sOptionT(addEllipsis(txts.filter(function(x){return x.length>0}).join('; ')),'captions: "', '"');
-		sOption('ch:' + nChannels + (nBPS ? ' ' + nBPS + '-bit' : '') + ' s/r:' + nRate + 'Hz'
-			+ (dcsamples ? ' fact:' + fact + 'M' : '') //for compressed things only
-			+ (dur !== -1 ? ' len: '+dur : '')
-			+ (lp > 0 ? ' looped'+(lp>1?'×'+lp:'') : '')
-			+' sz:'+outSz(sz));
+	// RIFF INFO text lengths include the optional terminator but exclude the pad byte.
+	function readWaveText() {
+		var tags = {
+			INAM: "title", IART: "artist", IGNR: "genre", IPRD: "product",
+			ITRK: "track", IPRT: "part", ICRD: "created", ILNG: "language",
+			ISFT: "software", ICMS: "commissioned by", ICOP: "copyright",
+			ITCH: "technician", ICMT: "comment"
+		};
+		var remaining = 128, textBudget = 16384, seen = [];
+
+		function field(label, offset, length, encoding) {
+			if (!label || length <= 0 || !textBudget) return;
+			var count = Math.min(length, 1024, textBudget);
+			textBudget -= count;
+			var value = X.SC(offset, count, encoding).split("\x00")[0]
+				.replace(/[\x01-\x1f\x7f]+/g, " ").trim();
+			if (!value) return;
+			var text = label + ": " + addEllipsis(value);
+			if (seen.indexOf(text) < 0 && seen.length < 32) {
+				seen.push(text);
+				sOption(text);
+			}
+		}
+
+		for (var i = 0; i < lists.length && remaining && textBudget; i++) {
+			var list = lists[i], offset = list.offset, end = offset + list.size;
+			if (list.id == "cmnt") {
+				if (list.size > 8) field("comment", offset + 2, list.size - 8, "SJIS");
+				continue;
+			}
+			if (list.size < 4) continue;
+			var type = X.SA(offset, 4).toUpperCase();
+			if (type != "INFO" && type != "ADTL") continue;
+			offset += 4;
+			while (offset + 8 <= end && remaining && textBudget) {
+				remaining--;
+				var id = X.SA(offset, 4), length = X.U32(offset + 4, e);
+				offset += 8;
+				var next = offset + length + (length & 1);
+				if (next > end) break;
+				if (type == "INFO" && tags.hasOwnProperty(id)) {
+					field(tags[id], offset, length, "CP1252");
+				} else if (type == "ADTL" && (id == "labl" || id == "note") && length > 4) {
+					field(id == "labl" ? "label" : "note", offset + 4, length - 4, "CP1252");
+				} else if (type == "ADTL" && id == "ltxt" && length > 20) {
+					var page = X.U16(offset + 18, e);
+					if (page == 0 || page == 1252 || page == 65001) {
+						field("caption", offset + 20, length - 20, page == 65001 ? "UTF-8" : "CP1252");
+					}
+				}
+				offset = next;
+			}
+		}
+	}
+
+	function waveDuration() {
+		if (!completeData || !datasz || !nRate || !nChannels || !nBlockSize) return;
+		var codec = nFormat;
+		if (codec == 0xFFFE && e == _LE && fmtsz >= 40 && X.U16(fmtOffset + 16, e) >= 22 &&
+			X.c("00001000800000AA00389B71", fmtOffset + 28)) {
+			codec = X.U32(fmtOffset + 24, e);
+		}
+		if ((codec == 1 || codec == 3) && nBPS && nBlockSize * 8 == nChannels * nBPS) {
+			var frames = Math.floor(datasz / nBlockSize);
+			if (frames) sOption(audioDurationMs(1000 * frames / nRate), "length: ");
+			if (dcsamples && dcsamples != frames) {
+				sOption(audioDurationMs(1000 * dcsamples / nRate), "declared length: ");
+			}
+		} else if ((codec == 2 || codec == 0x11 || codec == 6 || codec == 7) && dcsamples) {
+			// A compressed block can hold many decoded samples. Use the fact count.
+			sOption(audioDurationMs(1000 * dcsamples / nRate), "declared length: ");
+		}
+	}
+
+	if (verbose) {
+		readWaveText();
+		if (nChannels) sOption("ch:" + nChannels);
+		if (nBPS) sOption(nBPS + "-bit");
+		if (nRate) sOption("s/r:" + nRate + "Hz");
+		if (dcsamples) sOption("fact:" + dcsamples);
+		waveDuration();
+		if (lp > 0) sOption("looped" + (lp > 1 ? " (" + lp + " loops)" : ""));
+		sOption("sz:" + outSz(sz));
 	}
 
 	return result();

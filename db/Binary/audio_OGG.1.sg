@@ -2,12 +2,103 @@
 // Author: BJNFNE <bjnfne@web.de>
 
 // https://file-recovery.com/ogg-signature-format.htm
+// https://xiph.org/vorbis/doc/Vorbis_I_spec.html
 meta("audio", "Vorbis");
 
+includeScript("audiocomments");
+
 function detect() {
-    if (Binary.compare("'OggS'00020000000000000000")) {
+    if (Binary.getSize() >= 58 && Binary.compare("'OggS'00020000000000000000") &&
+        Binary.compare("01 1E 01 'vorbis' 00 00 00 00", 26)) {
         bDetected = true;
+        if (Binary.isVerbose()) oggVorbisMetadata();
     }
 
     return result();
+}
+
+function oggVorbisMetadata() {
+    // Ogg also carries Opus and other codecs. A Vorbis BOS page contains
+    // exactly one 30-byte identification packet with version zero.
+    var size = Binary.getSize();
+    if (size < 58 || !Binary.compare("01 1E 01 'vorbis' 00 00 00 00", 26)) return;
+    var channels = Binary.read_uint8(39), rate = Binary.read_uint32(40);
+    var blockSizes = Binary.read_uint8(56);
+    if (!channels || !rate || (blockSizes & 15) < 6 || (blockSizes >>> 4) > 13 ||
+        (blockSizes & 15) > (blockSizes >>> 4) || !(Binary.read_uint8(57) & 1)) return;
+    sOption(rate + "Hz ch:" + channels);
+
+    var serial = Binary.read_uint32(14), sequence = Binary.read_uint32(18);
+    var page = 58, packet = [], commentsDone = false, setupDone = false;
+    var continued = false, previous = 0, segmentsLeft = 16384;
+    for (var n = 0; n < 256 && page + 27 <= size; n++) {
+        if (!Binary.compare("'OggS' 00", page)) return;
+        var flags = Binary.read_uint8(page + 5);
+        // Only follow an uninterrupted logical stream. Never mix serial numbers.
+        sequence = (sequence + 1) >>> 0;
+        if ((flags & 250) || !!(flags & 1) !== continued ||
+            Binary.read_uint32(page + 14) !== serial || Binary.read_uint32(page + 18) !== sequence) return;
+
+        var count = Binary.read_uint8(page + 26), body = page + 27 + count;
+        segmentsLeft -= count;
+        if (!count || body > size || segmentsLeft < 0) return;
+        var lacing = Binary.readBytes(page + 27, count);
+        if (lacing.length !== count) return;
+        var end = body;
+        for (var i = 0; i < count; i++) end += lacing[i];
+        if (end > size) return;
+
+        // A 255-byte segment continues the same packet. The comment may
+        // cross pages, or end on a page also containing the setup header.
+        var segment = 0;
+        if (!commentsDone) {
+            var length = 0;
+            while (segment < count) {
+                length += lacing[segment++];
+                if (lacing[segment - 1] < 255) break;
+            }
+            if (!packet.length) {
+                if (length < 7 || !Binary.compare("03 'vorbis'", body)) return;
+                body += 7;
+                length -= 7;
+            }
+            if (packet.length + length > 65536) return;
+            packet = packet.concat(Binary.readBytes(body, length));
+            body += length;
+            if (lacing[segment - 1] < 255) {
+                commentsDone = true;
+                var fields = audioVorbisComments(packet, true);
+                for (var j = 0; j < fields.length; j++) sOption(fields[j]);
+            }
+        }
+
+        if (commentsDone && !setupDone && segment < count) {
+            if (segment > 0 || !continued) {
+                if (lacing[segment] < 7 || !Binary.compare("05 'vorbis'", body)) return;
+            }
+            // Setup finishes its page. Audio starts on the next one.
+            for (; segment < count; segment++) {
+                if (lacing[segment] < 255) {
+                    if (segment !== count - 1) return;
+                    setupDone = true;
+                    break;
+                }
+            }
+        } else if (setupDone) {
+            var granule = Binary.read_uint64(page + 6);
+            if (granule > 9007199254740991 || granule < previous) return;
+            previous = granule;
+            if (flags & 4) {
+                // A nonzero initial PCM offset needs a decoder. Report the
+                // zero-origin estimate only for one complete unchained stream.
+                if (end === size && granule && lacing[count - 1] < 255) {
+                    sOption(audioDurationMs(granule / rate * 1000), "duration (estimated): ");
+                }
+                return;
+            }
+        }
+        if (flags & 4) return;
+        continued = lacing[count - 1] === 255;
+        page = end;
+    }
 }

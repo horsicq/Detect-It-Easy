@@ -3,11 +3,10 @@
 /*
    Ref: http://mpgedit.org/mpgedit/mpeg_format/mpeghdr.htm
         http://www.codeproject.com/Articles/8295/MPEG-Audio-Frame-Header
+        https://github.com/id3/ID3v2.4
 */
 
 meta("audio", "MP3 Audio File");
-
-includeScript("duration");
 
 var MP3 = {
     aVersion: ["2.5", "2", "1"],
@@ -108,7 +107,8 @@ var MP3 = {
 
 function detect() {
     if (X.Sz() >= 128) {
-        if (X.c("'TAG'", X.Sz() - 128)) {
+        var bID3v1 = X.c("'TAG'", X.Sz() - 128);
+        if (bID3v1) {
             sOptions = "ID3v1";
         }
         var nOffset = 0,
@@ -183,9 +183,189 @@ function detect() {
             if (bVF) {
                 sOptions += "(avg)";
             }
-            sOptions = sOptions.append(aResult1[4], duration(nSeconds));
+            sOptions = sOptions.append(aResult1[4]);
+            var sTime = audioDurationMs(Math.round(nSeconds * 1000));
+            if (sTime) {
+                sOptions = sOptions.append("frame duration: " + sTime);
+            }
+            if (bID3v2 || bID3v1) {
+                mp3ShowTags(bID3v2, bID3v1);
+            }
         }
     }
 
     return result();
+}
+
+// ID3v2.2 through 2.4 use four 7-bit bytes for the tag size.
+// Only v2.4 uses the same representation for frame sizes.
+function mp3Synchsafe(nOffset) {
+    var nValue = 0;
+    for (var i = 0; i < 4; i++) {
+        var nByte = X.U8(nOffset + i);
+        if (nByte & 0x80) {
+            return -1;
+        }
+        nValue = nValue * 128 + nByte;
+    }
+    return nValue;
+}
+
+// A text frame may contain several values. Keep their order, including
+// repeated frames, and never let a string read cross the field boundary.
+function mp3Text(nStart, nEnd, nEncoding) {
+    var bWide = nEncoding == 1 || nEncoding == 2;
+    var bBigEndian = nEncoding == 2;
+    if (nEncoding > 3 || (bWide && (nEnd - nStart) % 2)) {
+        return [];
+    }
+    if (nEncoding == 1) {
+        if (nEnd - nStart < 2) {
+            return [];
+        }
+        var nBOM = X.U16(nStart, _BE);
+        if (nBOM != 0xFEFF && nBOM != 0xFFFE) {
+            return [];
+        }
+        bBigEndian = nBOM == 0xFEFF;
+        nStart += 2;
+    }
+
+    var aText = [];
+    var sValue = "";
+    for (var p = nStart; p <= nEnd; p += bWide ? 2 : 1) {
+        var nCode = p == nEnd ? 0 : (bWide ? X.U16(p, bBigEndian) : X.U8(p));
+        if (nCode) {
+            if (nEncoding != 3) {
+                sValue += String.fromCharCode(nCode);
+            }
+            continue;
+        }
+        if (nEncoding == 3 && p > nStart) {
+            sValue = X.SU8(nStart, p - nStart);
+        }
+        sValue = sValue.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
+        if (sValue && sValue.indexOf("\uFFFD") == -1) {
+            aText.push(sValue);
+        }
+        sValue = "";
+        nStart = p + (bWide ? 2 : 1);
+    }
+    return aText;
+}
+
+function mp3ReadID3v2(oTags, nLimit) {
+    var nVersion = X.U8(3);
+    var nFlags = X.U8(5);
+    var nEnd = 10 + mp3Synchsafe(6);
+    // Skip unsynchronised tags and compressed v2.2 tags.
+    if (nVersion < 2 || nVersion > 4 || nEnd <= 10 || nEnd > nLimit ||
+        (nFlags & 0x80) || (nVersion == 2 && (nFlags & 0x40))) {
+        return;
+    }
+    var p = 10;
+    if (nFlags & 0x40) {
+        if (p + 4 > nEnd) {
+            return;
+        }
+        var nExtended = nVersion == 4 ? mp3Synchsafe(p) : 4 + X.U32(p, _BE);
+        if (nExtended < (nVersion == 4 ? 6 : 10) || nExtended > nEnd - p) {
+            return;
+        }
+        p += nExtended;
+    }
+
+    var oFields = {
+        TT2: "title", TIT2: "title", TP1: "artist", TPE1: "artist", TAL: "album", TALB: "album",
+        TCM: "composer", TCOM: "composer", TXT: "lyricist", TEXT: "lyricist", TCO: "genre", TCON: "genre",
+        TYE: "date", TYER: "date", TDRC: "date", TRK: "track", TRCK: "track", TPA: "disc", TPOS: "disc",
+        TEN: "encoder", TENC: "encoder", TLE: "duration", TLEN: "duration"
+    };
+    var nHeader = nVersion == 2 ? 6 : 10;
+    var nBudget = 8192;
+    for (var i = 0; i < 256 && p + nHeader <= nEnd; i++) {
+        var sID = X.SA(p, nVersion == 2 ? 3 : 4);
+        if (!/^[A-Z0-9]+$/.test(sID) || sID.length != (nVersion == 2 ? 3 : 4)) {
+            break;
+        }
+        var nSize = nVersion == 2 ? X.U24(p + 3, _BE) :
+            (nVersion == 4 ? mp3Synchsafe(p + 4) : X.U32(p + 4, _BE));
+        var nFormatFlags = nVersion == 2 ? 0 : X.U8(p + 9);
+        var nData = p + nHeader;
+        if (nSize <= 0 || nSize > nEnd - nData) {
+            break;
+        }
+        p = nData + nSize;
+        var sKey = oFields[sID];
+        // Compression, encryption, grouping and additional frame prefixes
+        // all require decoding before the text encoding byte can be used.
+        if (!sKey || nFormatFlags || nSize > 2048 || nSize > nBudget) {
+            continue;
+        }
+        nBudget -= nSize;
+        var aValues = mp3Text(nData + 1, p, X.U8(nData));
+        for (var j = 0; j < aValues.length && oTags[sKey].length < 16; j++) {
+            var sText = aValues[j];
+            if (sKey == "duration") {
+                if (!/^\d{1,15}$/.test(sText) || Number(sText) == 0) {
+                    continue;
+                }
+                sText = audioDurationMs(Number(sText));
+            }
+            if (sText && oTags[sKey].indexOf(sText) == -1) {
+                oTags[sKey].push(sText);
+            }
+        }
+    }
+}
+
+function mp3ReadID3v1(oTags, p) {
+    // ID3v1 stores a genre index. Keep unknown extensions numeric.
+    var aGenres = [
+        "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal",
+        "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock", "Techno", "Industrial",
+        "Alternative", "Ska", "Death Metal", "Pranks", "Soundtrack", "Euro-Techno", "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk",
+        "Fusion", "Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise",
+        "Alternative Rock", "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic",
+        "Darkwave", "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", "Gangsta",
+        "Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave", "Showtunes",
+        "Trailer", "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock"
+    ];
+    var aFields = ["title", "artist", "album", "date"];
+    for (var i = 0; i < aFields.length; i++) {
+        var sKey = aFields[i];
+        var nStart = p + 3 + i * 30;
+        if (!oTags[sKey].length) {
+            var sValue = mp3Text(nStart, nStart + (i == 3 ? 4 : 30), 0)[0];
+            if (sValue && (sKey != "date" || /^[1-9]\d{3}$/.test(sValue))) {
+                oTags[sKey].push(sValue);
+            }
+        }
+    }
+    var nGenre = X.U8(p + 127);
+    if (!oTags.genre.length && nGenre != 255) {
+        oTags.genre.push(aGenres[nGenre] || "#" + nGenre);
+    }
+    if (!oTags.track.length && !X.U8(p + 125) && X.U8(p + 126)) {
+        oTags.track.push(String(X.U8(p + 126)));
+    }
+}
+
+function mp3ShowTags(bID3v2, bID3v1) {
+    var oTags = {
+        title: [], artist: [], composer: [], lyricist: [], album: [], genre: [],
+        date: [], track: [], disc: [], encoder: [], duration: []
+    };
+    if (bID3v2) {
+        mp3ReadID3v2(oTags, X.Sz() - (bID3v1 ? 128 : 0));
+    }
+    if (bID3v1) {
+        mp3ReadID3v1(oTags, X.Sz() - 128);
+    }
+    for (var sKey in oTags) {
+        if (oTags.hasOwnProperty(sKey) && oTags[sKey].length) {
+            var sLabel = sKey == "duration" ? "declared duration" : sKey;
+            sOptions = sOptions.append(sLabel + ": " + oTags[sKey].join(" / "));
+        }
+    }
 }
