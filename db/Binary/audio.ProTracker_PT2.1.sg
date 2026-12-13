@@ -1,0 +1,80 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: GOLDENDISK_PROTRACKER_PT2
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var tmp, ord, lp, smp0, orn0, ptnp, smp;
+    var orn, i = 0,
+        mps, p = 0,
+        t = 0,
+        mp, ptn;
+    var o, rptn, sz = -1,
+        nc;
+
+    function isProTracker2() {
+        //ref https://bitbucket.org/zxtune/zxtune/src/develop/src/formats/chiptune/aym/protracker2.cpp
+        // & https://ay.strangled.net/Ay_Emul30.src.7z /Players.pas & /Help/html/ay_ru_fmt_pt2.htm
+        if (X.Sz() < 132) return; //the smallest pt2 in all actual collections is 521 bytes long
+        tmp = X.U8(0);
+        if (!isWithin(tmp, 2, 15)) return;
+        const maxsz = X.Sz() + X.isHeuristicScan() * 0x200;
+        ord = X.U8(1);
+        lp = X.U8(2);
+        if (!ord || lp > ord || 0x83 + ord > maxsz - 2) return;
+        smp0 = X.U16(3);
+        orn0 = X.U16(0x43);
+        if (orn0 - smp0 > maxsz + 2 || orn0 < smp0) return;
+        ptnp = X.U16(0x63);
+        if (!isWithin(ptnp, 0x65, orn0)) return;
+        smp = orn = 0;
+        for (i = mps = 0, p = 3; i < 0x20; i++, p += 2) {
+            t = X.U16(p);
+            if (t > mps) mps = t;
+            if (t) {
+                smp++;
+                if (!isWithin(t, 0x65, maxsz - 2)) return
+            }
+        }
+        for (mp = 0; i < 0x30; i++, p += 2) {
+            t = X.U16(p);
+            if (t > mp) mp = t;
+            if (t) {
+                orn++;
+                if (orn <= 2 && !isWithin(t, Math.max(mps, orn0), maxsz)) return
+            }
+            //just check the first two orns. Ornament records seem to be optional, and,
+            //despite the pointers being present, some modules are just cut off early
+        }
+        for (p = 0x83, ptn = i = 0; i <= 0xFF; i++, p++) {
+            if (p > X.Sz() - 2) return;
+            if ((o = X.U8(p)) == 0xFF) break;
+            if (o > ptn) ptn = o
+        }
+        ptn++;
+        p++;
+        if (ord != i || ptnp != p) return;
+        for (rptn = 0; p < X.Sz(); rptn++, p += 2) {
+            if (!(t = X.U16(p))) break;
+            else if (!isWithin(t, ptnp + ptn * 6, X.Sz())) return
+        }
+        if (rptn != ptn * 3) return;
+        sz = mp + 2 + X.U8(mp);
+        return true
+    }
+    if (isProTracker2()) {
+        sName = "Golden Disk ProTracker module (.PT2)";
+        sVersion = 'v2.x';
+        bDetected = 1;
+        if (X.isVerbose()) {
+            nc = charStat(t = X.readBytes(0x65, 0x1E), 1);
+            if (nc.indexOf('allxsc') >= 0) sOptionT(decEncoding(t, CPSpeccy));
+            else sOption('<broken title>');
+            sOption('tmp:' + tmp + ' ord:' + (lp ? lp + '-' : '') + ord + ' ptn:' + ptn + ' smp:' + smp + ' orn:' + orn + ' sz:' +
+                outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

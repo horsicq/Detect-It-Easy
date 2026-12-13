@@ -1,0 +1,239 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: AMIGAFREELANCERS_PROTRACKER_MOD
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var isGenericMCh, isMdKd, maybeWOW, isHMNT, isInconexia, isNoiseTracker, setMODVBlankTiming;
+    var hasLongSmp, hasEmptySmpwVol, hasRepLen0, chn, tracker, restartpos, p = 0;
+    var wowsmpsz, ib, isFLT8, i = 0,
+        ord, ol, ptn;
+    var iptn, optn, leftPan, extPan, maxPan, sz = -1,
+        smp;
+    var songsz, smps, t = 0;
+
+    function isProtrackerMOD() {
+        //from https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_mod.cpp
+        if (X.Sz() < 0x43C) return false;
+        var b = X.readBytes(0x438, 4),
+            s = X.SA(0x438, 4),
+            hdr = 0x43C /*1084*/ ,
+            plist = 0x3B8 /*952*/ ,
+            msmp = 0x1F;
+        var isStarTrekker = isGenericMCh = isMdKd = maybeWOW = isHMNT = isInconexia = isNoiseTracker = setMODVBlankTiming =
+            hasLongSmp = hasEmptySmpwVol = hasRepLen0 = false;
+        var maybeAS = 0,
+            ibtrsh = 40; //typical threshold for invalid bytes (in samples); _FRAGILE is 1
+        //    if(/OggS/.test(X.SA(0,4))) ibtrsh -= 20;
+
+        //test signatures
+        if (/(M\.K\.|M!K!|PATT|NSMS|LARD)/.test(s)) {
+            chn = 4;
+            tracker = "generic Protracker-compatible";
+            if (s === "M.K.") {
+                isMdKd = true;
+                maybeWOW = true
+            }
+        } else if (/(M&K!|FEST|N\.T\.)/.test(s)) {
+            chn = 4;
+            if (s === "N.T.") tracker = "Pex 'Mahoney' Tufvesson & Anders 'Kaktus' Berkeman's NoiseTracker";
+            else {
+                tracker = "Pex 'Mahoney' Tufvesson & Anders 'Kaktus' Berkeman's His Master's NoiseTracker";
+                isHMNT = true
+            }
+            isNoiseTracker = true
+        } else if (/O[KC]TA/.test(s)) {
+            chn = 8;
+            tracker = "Armin Sander's Oktalyzer"
+        } else if (/CD[68]1/.test(s)) {
+            chn = b[2] - 0x30;
+            tracker = "Christian Dahl et al.'s Octalyser STE (Atari)"
+        } else if (compareArrays(b, [0x4D, 0, 0, 0]) || compareArrays(b, [0x38, 0, 0, 0])) {
+            if (b[0] === 0x38) chn = 8;
+            else chn = 4;
+            ibtrsh = 1; // fragile, needs more detects!
+            tracker = "Inconexia demo";
+            isInconexia = true
+        } else if (/FA0[4-8]/.test(s)) {
+            chn = b[3] - 0x30;
+            tracker = "Digital Tracker";
+            hdr = 0x440
+        } else if (/(FLT|EXO)[48]/.test(s)) {
+            chn = b[3] - 0x30;
+            if (chn == 4) maybeAS++;
+            isStarTrekker = setMODVBlankTiming = true;
+            tracker = "Startrekker";
+        } else if (/[1-9]CHN/.test(s)) {
+            chn = b[0] - 0x30;
+            isGenericMCh = true;
+            tracker = "generic MOD-compatible"
+        } else if (/[1-9][0-9]C[HN]/.test(s)) {
+            chn = b[0] * 10 + b[1] - 0x210;
+            isGenericMCh = true;
+            tracker = "generic MOD-compatible"
+        } else if (/TDZ[1-4]/.test(s)) {
+            chn = b[3] - 0x30;
+            tracker = "Twaddler and Dr. Zon's TakeTracker"
+        }
+        //else if(/\.M\.K/.test(s)) { chn = 4; swapBytes = true } just one hacked module, TODO after fast patches are in
+        else if (/WARD/.test(s)) {
+            chn = 8;
+            isGenericMCh = true;
+            tracker = "generic MOD-compatible"
+        } else return false;
+        if (!chn) return false;
+        restartpos = X.U8(plist - 1);
+        //test samples
+        p = 0x14;
+        wowsmpsz = ib = 0;
+        for (; p < 0x3B6; p += 0x1E) {
+            var ssz = X.U16(p + 0x16, _BE) << 1; //length
+            wowsmpsz += ssz;
+            if (!isHMNT && !hasLongSmp && ssz >= 0x20000) hasLongSmp = true;
+            var sft = X.U8(p + 0x18),
+                svol = X.U8(p + 0x19),
+                sls = X.U16(p + 0x1A, _BE) << 1,
+                sll = X.U16(p + 0x1C, _BE) << 1;
+            if (sft || (ssz && svol != 0x40)) maybeWOW = false;
+            if (sft > 15) ib++; //finetune <= 15
+            if (svol > 0x40) ib++; //volume <= 64
+            if (!ssz && svol == 0x40) {
+                hasEmptySmpwVol = true;
+                if (maybeAS && !sls && sll <= 2) maybeAS++
+            }
+            if (sls > ssz) ib++; //loopstart. looplen gets weird, it's ok
+            if (!hasRepLen0 && ssz && !sll) hasRepLen0 = true;
+            if (ib > ibtrsh) return false;
+        }
+        isFLT8 = isStarTrekker && (chn == 8);
+        var smpsz31 = wowsmpsz;
+        if (restartpos) maybeWOW = false;
+        if (!maybeWOW) wowsmpsz = 0;
+        if (maybeAS >= 2) tracker += '/Audio Sculpture'
+
+        //test patterns
+        function cntBadPtnData(ofs) {
+            var c = 0;
+            for (i = 0; i < chn * 64; i++)
+                if (X.U8(ofs + (i << 2)) & 0xE0) c++;
+            return c
+        }
+        //get real ptn:
+        ord = X.U8(plist - 2);
+        if (!ord) return false;
+        ol = X.readBytes(plist, 0x80); //orderlist
+        if (ord > 0x80) ord = 0x80;
+        else if (!ord) {
+            ord = 0x80;
+            while (ord > 1 && !ol[ord - 1]) ord--
+        }
+        ptn = iptn = optn = 0;
+        i = plist;
+        for (i = 0; i < 0x80; i++) {
+            if (isFLT8) ol[i] /= 2;
+            var pt = ol[i];
+            if (pt < 0x80 && pt >= ptn) {
+                ptn = pt + 1;
+                if (i < ord) optn = ptn
+            } //official patterns
+            if (ptn >= iptn) iptn = ptn + 1 // illegal patterns
+        }
+        //weirdness checks
+        var alignedfsz = X.Sz() & ~1;
+        if (wowsmpsz && wowsmpsz + hdr + ptn * 8 * 256 == alignedfsz) {
+            if (cntBadPtnData(hdr + ptn * 4 * 256) < 16) chn = 8; //⚠no good for ripping -- best to err toward no WOW
+        } else if (ptn != optn && cntBadPtnData(hdr + optn * chn * 256) > 64) ptn = optn;
+        if (iptn > ptn && hdr + ssz + iptn * chn * 256 == alignedfsz) ptn = iptn;
+
+        if (maybeWOW && chn === 8) {
+            tracker = "Mod's Grave";
+            isGenericMCh = true
+        }
+        if (restartpos >= ord || (restartpos == 0x78 && chn === 4)) restartpos = 0; //because that's actually bpm
+
+        var onlyAmigaNotes = true,
+            fix7BitPanning = leftPan = extPan = maxPan = 0;
+        if (!isNoiseTracker) {
+            isNoiseTracker = isMdKd && !hasEmptySmpwVol && !hasLongSmp;
+            p = hdr;
+            for (pt = 0; pt < ptn; pt++) {
+                var ptnbrk = 0;
+                for (; p < pt * chn * 256; p += 4) {
+                    var d = X.readBytes(p, 4);
+                    var np = ((d[0] & 0xF) << 8) | d[1]; // note period
+                    if (np && np != 0xFFF) {
+                        if (onlyAmigaNotes && (np < 113 || np > 856)) onlyAmigaNotes = isNoiseTracker = false;
+                    }
+                    var cmd = d[2] & 0xF,
+                        prm = d[3] /*, dsmp = (d[2]>>4) | (d[0]&0x10)*/ ;
+                    if ((cmd > 6 && cmd < 0xA) || (cmd == 0xE && prm > 1) ||
+                        (cmd == 0xF && prm > 0x1F) || (cmd == 0xD && ++ptnbrk > 1))
+                        isNoiseTracker = false;
+                    if (cmd == 8) {
+                        if (prm > maxPan) maxPan = prm;
+                        if (prm < 0x80) leftPan = true;
+                        else if (prm > 0x8F && prm != 0xA4) extPan = true;
+                    }
+                }
+            }
+            fix7BitPanning = leftPan && !extPan && maxPan >= 0x30;
+        }
+        if (onlyAmigaNotes && !hasRepLen0 && ['M.K.', 'M!K!', 'PATT'].indexOf(s) >= 0) {} else if (!onlyAmigaNotes &&
+            restartpos == 0x7F && isMdKd && restartpos + 2 >= ord)
+            tracker = "Sami 'Psi/Future Crew' Tammilehto's Scream Tracker";
+        //modsize
+        sz = hdr + ptn * chn * 256;
+        if (sz > X.Sz()) return false;
+        p = 0x14;
+        smp = 0;
+        songsz = sz;
+        ib = 0;
+        smps = [];
+        var anyADPCM = 0;
+        for (; p < 0x3B6; p += 0x1E) {
+            if (!isHMNT) { //His Master's Noise have data in sample titles
+                t = X.readBytes(p, 22, true);
+                t = decEncoding(t, CPAmiga).trim();
+                if (t.length) smps.push(t)
+            }
+            var ssz = X.U16(p + 0x16, _BE) * 2;
+            if (ssz) smp++;
+            //if(isMdKd && onlyAmigaNotes && !hasEmptySmpwVol) ssz = Math.max(ssz,X.U16(p+0x1C,_BE)*2);
+            if (X.c("'ADPCM'", sz)) {
+                anyADPCM++;
+                ssz = (ssz + 1 >> 1) + 5 + 16;
+            }
+            sz += ssz;
+        }
+        if (X.c("8BBEB4BA 8BADBEBC B4BAAD", sz)) {
+            var exts = '',
+                ext = [];
+            while (sz < X.Sz() && isWithin(X.U8(sz) ^ 0xDF, 0xA, 0x7F)) ext.push(X.U8(sz++) ^ 0xDF);
+            exts = decEncoding(ext, CP437);
+            tracker = "Twaddler and Dr. Zon's TakeTracker";
+            if (/\ version\ \d+\./.test(exts)) tracker += ' v' + /\ version\ (\d[^!]+)/.exec(exts)[1];
+            //        if(smps.length) smps.unshift('/'); smps.unshift(exts);
+        } else if (isMdKd && X.c("001155332211", sz)) {
+            tracker = 'Tetra Music Editor:' + X.U24(sz + 6, _BE).padStart(6, '0');
+            sz += 9
+        }
+        if (anyADPCM && !isInconexia) tracker += ' (ADPCM packed: ' + anyADPCM + ')';
+        return true
+    }
+    if (isProtrackerMOD()) {
+        sName = "Amiga Freelancers' Protracker module (.MOD)";
+        bDetected = 1;
+        sVersion = X.SA(0x438, 4);
+        if (X.isVerbose()) {
+            sOptionT(decAnsi(0, 20, CPAmiga));
+            sOption(tracker, 'in: ');
+            sOptionT(addEllipsis(smps.filter(funSampleName).join(" "), 200), 'smp/msg:\"', '"');
+            sOption('ch:' + chn + ' ord:' + ord + ' ptn:' + (optn != ptn ? optn + '/' : '') + ptn + (iptn != ptn ? '(' + iptn +
+                    ')' : '') +
+                ' smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

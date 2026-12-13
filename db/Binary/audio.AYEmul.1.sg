@@ -1,0 +1,46 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: BULBA_AYEMUL
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var authp, auth, miscp, misc, x = 0,
+        p = 0,
+        titles;
+    var i = 0,
+        t = 0;
+
+    function isAYEmul() {
+        // ref https://vgmrips.net/wiki/AY_File_Format
+        if (!X.c("'ZXAYEMUL'") || X.U8(9) > 3) return false;
+        authp = 0x0C + X.I16(0x0C, _BE);
+        if (authp < X.Sz()) auth = authp ? X.SC(authp, 0x100, 'CP1250') : '';
+        else return false;
+        miscp = 0x0E + X.I16(0x0E, _BE);
+        if (miscp < X.Sz()) misc = miscp ? X.SC(miscp, 0x100, 'CP1250') : '';
+        else return false;
+        x = X.U8(0x10) + 1;
+        p = 0x12 + X.I16(0x12, _BE);
+        if (p > X.Sz()) return false;
+        titles = [];
+        for (i = 0; i < x; i++, p += 4)
+            if (t = p + X.I16(p, _BE))
+                if (t < X.Sz()) titles.push(X.SC(t, 0x100, 'CP1250').trim());
+                else return false;
+        return true
+    }
+    if (isAYEmul()) {
+        sName = "Sergej Bulba's AY Emul chiptune (.EMUL)";
+        bDetected = 1;
+        sVersion = [X.U8(8) ? 'Rel ' + X.U8(8) : '', X.U8(9) ? 'Plr ' + X.U8(9) : ''].join(' ').trim();
+        if (X.isVerbose()) {
+            sOptionT(titles.join(','));
+            if (x > 1) sOption(x, '×');
+            if (authp) sOptionT(auth, 'by: ');
+            if (miscp) sOptionT(misc);
+        }
+    }
+    return audioModule.finish();
+}

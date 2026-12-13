@@ -1,0 +1,56 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: DIGITALILLUSIONSCREATIVEENT_DI
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var smp, ordp, ptndp, smpdp, allsmpsz, j = 0,
+        ssz;
+    var lst, lsz, i = 0,
+        ptn, t = 0,
+        sz = -1;
+
+    function isDigiIllu() {
+        //ref https://github.com/tonioni/WinUAE/blob/master/prowizard/rippers/DigitalIllusion.c
+        if (X.Sz() < 17) return false;
+        smp = X.U16(0, _BE);
+        if (smp > 31) return false;
+        ordp = X.U32(2, _BE);
+        if (ordp < smp * 8 + 2) return false; //orderlist ptr
+        ptndp = X.U32(6, _BE);
+        if (ptndp - ordp > 0x80 || X.U8(ptndp - 1) != 0xFF) return false; //pattern data ptr
+        smpdp = X.U32(10, _BE);
+        if (smpdp > 0xFFFF) return false; //sample data ptr
+        if (ptndp <= ordp + 1 || smpdp <= ordp) return false;
+        if (ordp > X.Sz() || ptndp > X.Sz()) return false;
+        allsmpsz = 0;
+        for (j = 0; j < smp; j++) {
+            ssz = X.U16(j * 8 + 14, _BE) << 1;
+            if (ssz > 0xFFFF) return false;
+            lst = X.U16(j * 8 + 18, _BE) << 1;
+            if (lst > ssz) return false;
+            lsz = X.U16(j * 8 + 20, _BE) << 1;
+            if (lsz > ssz + 2 || lst + lsz > ssz + 2 || (lst && lsz <= 2)) return false;
+            if ((lst || lsz > 2) && !ssz) return false;
+            if (X.U8(16 + j * 8) > 0xF || X.U8(17 + j * 8) > 0x40) return false; //ft & vol checks
+            allsmpsz += ssz
+        }
+        if (allsmpsz <= 2) return false;
+        for (i = ordp, ptn = 0; i < ptndp - 1; i++)
+            if ((t = X.U8(i)) > 0x80) return false;
+            else if (t >= ptn) ptn = t + 1;
+        sz = allsmpsz + smpdp;
+        return true
+    }
+    if (isDigiIllu()) {
+        sName = "Digital Illusions Creative Entertainment packed module (.DI)";
+        bDetected = 1;
+        if (sz > X.Sz() && !X.isVerbose()) sVersion = "malformed!short";
+        if (X.isVerbose()) {
+            sOption('ord:' + (ptndp - ordp - 1) + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(sz));
+        }
+    }
+    return audioModule.finish();
+}

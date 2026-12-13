@@ -1,0 +1,204 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KINNUNEN_OCTAMED_MED
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var nV, x = 0,
+        p = 0,
+        sz = -1,
+        ptn, ord, trk;
+    var midi, syhy, smp, realsmp, smps, cs, bad;
+    var i = 0,
+        fl, smpnl, svol, extsmp, tmp0, mvol;
+    var hktp, hkhd;
+
+    // MED2 uses fixed-width sample names and a 100-byte order list.
+    // MED3 packs each of the volume and loop tables with its own mask.
+    function readEarlyMed(version) {
+        var offset = 4;
+        var names = [];
+        for (var index = 0; index < 32; index++) {
+            var start = offset;
+            if (version === 2) offset += 40;
+            else {
+                for (var n = 0; n < 39; n++) {
+                    if (offset >= X.Sz()) return false;
+                    if (X.U8(offset++) === 0) break;
+                }
+            }
+            if (offset > X.Sz()) return false;
+            if (X.isVerbose()) {
+                var name = X.SA(start, offset - start).trim();
+                if (name) names.push(name);
+            }
+        }
+        if (version === 2) offset += 32 * 5;
+        else {
+            for (var table = 0; table < 3; table++) {
+                if (offset + 4 > X.Sz()) return false;
+                var mask = X.U32(offset, _BE);
+                offset += 4;
+                for (var bit = 0; bit < 32; bit++, mask >>>= 1) {
+                    if (mask & 1) offset += table ? 2 : 1;
+                }
+            }
+        }
+        if (offset + (version === 2 ? 110 : 10) > X.Sz()) return false;
+        var blocks = X.U16(offset, _BE);
+        var orders = X.U16(offset + (version === 2 ? 102 : 2), _BE);
+        var list = offset + (version === 2 ? 2 : 4);
+        if (!blocks || !orders || orders > (version === 2 ? 100 : 4096) || list + orders + 6 > X.Sz()) return false;
+        for (var j = 0; j < orders; j++) if (X.U8(list + j) >= blocks) return false;
+        sName = "Teijo Kinnunen's OctaMED module (.MED)";
+        sVersion = version === 2 ? "v1.12" : "v2.00";
+        bDetected = true;
+        if (X.isVerbose()) {
+            sOption("ord:" + orders + " ptn:" + blocks);
+            if (names.length) sOption(addEllipsis(names.join(", "), 160), "samples: ");
+        }
+        return audioModule.finish();
+    }
+
+    if (X.c("'MED'02") || X.c("'MED'03")) return readEarlyMed(X.U8(3));
+
+    function isOctaMed() {
+        // MED4 uses a sample bitmap and compressed records.
+        if (!X.c("'MED'04")) return false;
+        nV = 4;
+        sVersion = "v2.10+";
+        x = 1;
+        p = sz = ptn = ord = trk = midi = syhy = smp = realsmp = 0;
+        smps = [];
+        cs = bad = "";
+        {
+            //going through the sample info
+            var smpbmp0 = X.U8(4);
+            p = 5;
+            while (smpbmp0) {
+                if (smpbmp0 & 1) {
+                    var smpbmp = X.U8(p++);
+                    while (smpbmp) {
+                        smp += smpbmp & 1;
+                        smpbmp >>= 1
+                    }
+                }
+                smpbmp0 >>= 1;
+            }
+            for (i = 0; i < smp; i++) {
+                fl = X.U8(p++);
+                smpnl = X.U8(p++);
+                smps.push(X.SA(p, smpnl));
+                p += smpnl;
+                if (!(fl & 1)) p += 2;
+                if (!(fl & 2)) p += 2;
+                if (!(fl & 4)) p++;
+                if (!(fl & 8)) p++;
+                if (!(fl & 0x30)) svol = X.U8(p++);
+                if (svol > 0x40) return false;
+                if (!(fl & 0x40)) p++;
+            }
+            for (i = 62; i >= 0; i--)
+                if (smps[i] && smps[i].length) {
+                    realsmp = i + 1;
+                    break
+                }
+            ptn = X.U16(p, _BE);
+            ord = X.U16(p + 2, _BE);
+            if (!ord || ord > 0x100) return false;
+            p += 4;
+            for (i = 0; i < ord; i++)
+                if (X.U8(p++) > ptn) return false;
+            extsmp = !(X.U8(p + 3) & 8);
+            tmp0 = X.U16(p, _BE) + "//" + X.U16(p + 4, _BE);
+            p += 26;
+            for (i = 0; i < 16; i++)
+                if (X.U8(p++) > 0x40) return false;
+            mvol = X.U8(p++);
+            if (mvol > 0x40) return false;
+            if (p > X.Sz()) return false;
+
+            function SkipMidi() {
+                var f = X.U32(p, _BE);
+                p += 4;
+                for (var i = 0; i < 32; i++) {
+                    if (f < 0) f = -f;
+                    if ((f & 0x80000000)) {
+                        midi++;
+                        p++
+                    }
+                    f <<= 1
+                }
+            }
+            if (nV === 3) {
+                SkipMidi();
+                SkipMidi()
+            }
+            for (i = 0; i < ptn; i++) {
+                var hdsz = X.U8(p++);
+                var ptntrk = X.U8(p);
+                if (trk < ptntrk) trk = ptntrk;
+                var rows = X.U8(p + 1),
+                    hksz = X.U16(p + 2, _BE);
+                //_log("ptn["+i+"] @"+Hex(p)+": ("+Hex(hdsz)+") -> "+Hex(p+hdsz+hksz)+"], rows:"+rows+" trk:"+ptntrk);
+                p += hdsz + hksz;
+            }
+            if (!extsmp) {
+                var br = new BitReader(p, _BE),
+                    smp2process = 0;
+                br.read(1);
+                for (i = 0; i < realsmp; i++) smp2process += br.read(1);
+                delete br;
+                //_log("found "+smp2process+" samples to process");
+                p += 8;
+                for (i = 0; i < smp2process; i++) {
+                    hksz = X.U32(p, _BE);
+                    hktp = X.U16(p + 4, _BE);
+                    p += 6;
+                    //_log("smp["+i+"] ("+Hex(p)+" -> "+Hex(p+hksz)+")")
+                    if (hktp == 0xFFFF || hktp == 0xFFFE) syhy++;
+                    p += hksz;
+                }
+            }
+            if (X.c("'MEDV'", p))
+                while (p + 8 <= X.Sz() && /[A-Z]{4}/.test(X.SA(p, 4))) {
+                    hkhd = X.SA(p, 4);
+                    hksz = X.U32(p + 4, _BE);
+                    p += 8;
+                    switch (hkhd) {
+                        case "MEDV":
+                            sVersion = "v" + X.U8(p + 2) + '.' + X.U8(p + 3).padStart(2, '0');
+                            break;
+                        case "ANNO":
+                            cs = X.SC(p, hksz, 'CP1252');
+                            break;
+                        case "HLDC":
+                            break;
+                        default:
+                            _log("Unknown MED header: " + hkhd) //shouldn't exist but you know how they get
+                    }
+                    p += hksz
+                }
+        }
+        sz = p;
+        if (sz > X.Sz()) bad = "!short";
+        return true
+    }
+    if (isOctaMed()) {
+        sName = "Teijo Kinnunen's OctaMED module (.MED)";
+        bDetected = 1;
+        if (bad != "") sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            sOptionT(cs);
+            while (smps.length && !smps[smps.length - 1]) smps.pop();
+            if (smps.length) sOption("[" + smps.join(",") + "]", "smps:");
+            sOption("ord:" + ord + " ptn:" + ptn + " smp:" + smp + (realsmp != smp ? "(" + realsmp + ")" : "") +
+                (extsmp ? "(ext.)" : "") + (syhy ? " synth+hybrid:" + syhy : "") + (midi ? " midi:" + midi : "") + " trk:" +
+                trk + " tmp0:" + tmp0 +
+                " mvol:" + mvol + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

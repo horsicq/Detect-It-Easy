@@ -1,0 +1,225 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: JESPEROLSEN_JO
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var fmt, smp, smpp, sz = -1,
+        x = 0,
+        p = 0,
+        d1;
+    var t = 0,
+        p0, i = 0,
+        mulu, q, d2, d3;
+    var smptp, smp0p, hi, ssz, pp, sofs, songsz;
+
+    function isJesperOlsen() {
+        //ref https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/Jesper_Olsen/Jesper Olsen_v1.asm
+        fmt = '';
+        smp = smpp = 0;
+        sz = -1;
+        x = 1;
+        if (X.c("6000")) { //old
+            p = 0;
+            d1 = 3;
+            do {
+                if (!X.c("6000", p)) return false;
+                if ((t = X.I16(p + 2, _BE)) <= 0 || t % 2) return false;
+                p += 4
+            } while (d1--);
+            p = p0 = 6 + X.I16(6, _BE);
+            if (!X.c("4A406B00", p)) { //even older
+                p -= 4;
+                if (X.c("C0FC", p)) p += 2;
+                else
+                    for (i = 0; i < 16 && p < X.Sz(); i++, p += 2)
+                        if (X.c("02800000", p)) {
+                            if (!X.c("00FFC0FC", p + 4)) return false;
+                            p += 8;
+                            break
+                        }
+                if (p > X.Sz()) return false;
+                mulu = X.I16(p, _BE);
+                p += 800;
+                q = p + 900;
+                while (p < X.Sz()) {
+                    if (X.c("6AE064E0", p)) break;
+                    p += 2;
+                    if (p === q) return false
+                }
+                if (p > X.Sz()) return false;
+                fmt = 'old';
+                p = p0;
+                while (p < X.Sz()) {
+                    t = X.I16(p, _BE);
+                    p += 2;
+                    if (t >= 0 && (t & 0x40FA) == 0x40FA) {
+                        t = X.I16(p, _BE);
+                        p += 2;
+                        if (t >= 0) break
+                    }
+                }
+                p += t - 2;
+                var songp_in_explayp = p;
+                x = X.I16(p, _BE) - p;
+                if (x < mulu) x = 1;
+                else x = Util.divu64(x, mulu);
+                //p is now in a2 and a1 is the filesize
+                while (p < X.Sz()) {
+                    if (X.c("'FORM' 0000???? '8SVXVHDR'", p)) {
+                        if (!smpp) smpp = p;
+                        smp++;
+                        p += 4 + X.I32(p + 4, _BE) + 2
+                    }
+                    p += 2;
+                    if (p >= X.Sz()) break
+                }
+                if (p > X.Sz()) return false;
+                sz = p;
+                p = 0xA + X.I16(0xA, _BE);
+                while (p < X.Sz()) {
+                    t = X.c("43FA", p);
+                    p += 2;
+                    if (t) break
+                }
+                var Lea = p,
+                    VoiceTmp = p + X.I16(p, _BE);
+                p += 2; //skipping the part about a flag
+                d1 = X.c("6000", 12) ? "7FFE" : "7FFF";
+                while (p < X.Sz()) {
+                    t = X.c(d1, p);
+                    p += 2;
+                    if (t) break
+                }
+                while (p < X.Sz()) {
+                    t = X.c("336C", p);
+                    p += 2;
+                    if (t) break
+                }
+                var Value = X.I16(p + 2, _BE)
+                //now, I'm not very sure if we _need_ Lea, VoiceTmp, Value for our purposes, but we have'em!
+            } else {
+                if (!X.c("000641FA", p + 4)) return false;
+                p += 8;
+                p += X.I16(p, _BE) + 4;
+                if (!X.c("00017FFF", p)) return false;
+                fmt = 'second';
+                p = p0 + 8 + X.I16(p0 + 8, _BE);
+                var SongPtr = p;
+                p += 8;
+                x = 0;
+                d2 = X.I32(p + 0xA, _BE);
+                while (p < X.Sz()) {
+                    if (d2 != X.I32(p + 0xA, _BE)) break;
+                    x++;
+                    p += 0x1A
+                }
+                p = smpp = SongPtr + X.I32(SongPtr, _BE); //smpinfo
+                while (p < X.Sz()) {
+                    if (X.c("'FORM' 00?????? '8SVXVHDR'", p)) {
+                        smp++;
+                        p += 4 + X.I32(p + 4, _BE) + 2
+                    }
+                    p += 2;
+                    if (p >= X.Sz()) break
+                }
+                if (p > X.Sz()) return false;
+                sz = p;
+                p = SongPtr;
+                d1 = X.U32(p, _BE);
+                d2 = X.U32(p + 0x12, _BE);
+                if (d2 <= d1) p += d1; //that'll be our song size
+                else {
+                    d3 = d2 - X.I32(p + 0x16, _BE);
+                    sz = d2 + d3 + p;
+                    if (sz == 35944) x -= 1; //I don't have this file to test
+                    if (sz > X.Sz()) return false;
+                    //d3 <<= 2; p += X.I32(p,_BE); d3 += p; songsz = d3; smpsz = sz-songsz
+                }
+            }
+        } else if (X.c("0000 ???? 00017FFF")) { //the Harald Hårdtand game is once again different
+            var z = 0;
+            for (p = 8; p < 0x10; p += 2) {
+                t = X.I16(p, _BE);
+                if (!t) {
+                    z++;
+                    continue
+                }
+                if (t < 0 || t % 2 || !(X.c("7FFF", t - 2) || X.c("7FFE", t - 4))) return false;
+            }
+            if (z > 1) return false;
+            p = 2 + X.I16(2, _BE);
+            if (p > X.Sz() || !X.c("'FORM' 00?????? '8SVXVHDR'", p)) return false;
+            while (p < X.Sz()) {
+                if (X.c("'FORM' 00?????? '8SVXVHDR'", p)) {
+                    smp++;
+                    p += 4 + X.I32(p + 4, _BE) + 2
+                }
+                p += 2;
+                if (p >= X.Sz()) break
+            }
+            if (p > X.Sz()) return false;
+            sz = p;
+            fmt = 'harald'
+        } else { //this detection is a tad broken in the eagleplayer
+            if ((p = X.U16(0, _BE)) > 0x200 || p < 4 || p % 2) return false;
+            p += 2;
+            for (i = 2; i < p; i += 2)
+                if ((t = X.I16(i, _BE)) <= 0 || t % 2 || !X.c("7FFF", t - 2)) return false;
+            fmt = 'latest';
+            x = X.U16(0, _BE);
+            p = smptp = X.U16(x + 2, _BE);
+            d3 = X.U16(x, _BE);
+            x >>= 1;
+            x--;
+            if (x != 1)
+                if (X.c("0000", d3 - 6) || !X.c("7F00", d3 - 4)) x--;
+            smp0p = X.U16(p, _BE);
+            var lo = hi = X.U24(smp0p + 0xF, _BE);
+            smp = ssz = 0;
+            while (p < smp0p && smp < 128) {
+                if (p > X.Sz()) return false;
+                smp++;
+                pp = X.U16(p, _BE);
+                sofs = X.U24(pp + 0xF, _BE);
+                if (lo > sofs) lo = sofs;
+                if (hi <= sofs) {
+                    hi = sofs;
+                    ssz = X.I16(pp + 0x12, _BE);
+                    if (!X.c("'BODY'", sofs - 8)) { //a raw sample
+                        //the original test was if(!X.U8(pp+0xE)) - this fails with, say, georgglaxo ingame.jo
+                        sofs = X.U32(pp + 0x14, _BE);
+                        if (sofs > hi) {
+                            hi = sofs;
+                            ssz = 2 * X.U16(pp + 0x18, _BE)
+                        }
+                    }
+                }
+                if (hi > X.Sz()) return false;
+                if (pp < smp0p) smp0p = pp;
+                //_log('smp '+smp+'. @'+Hex(pp)+' maxofs:'+Hex(hi)+' ssz0E:'+Hex(X.U24(pp+0xF,_BE))+' ssz18:'+Hex(X.U16(pp+0x18,_BE))
+                //+(X.c("'BODY'",sofs-8)?' IFF ['+Hex(X.U32(sofs-4,_BE))+'-'+Hex(sofs+X.U32(sofs-4,_BE))+']':' raw'))
+                p += 2;
+            }
+            if (X.c("'BODY'00", lo - 8)) lo = X.fSig(lo - 150, 130, "'FORM'00??????");
+            songsz = lo;
+            if (X.c("'BODY'00", hi - 8)) hi += X.U32(hi - 4, _BE); //BODY tag skip
+            else hi += ssz << 1;
+            sz = hi;
+        }
+
+        return true;
+    }
+    if (isJesperOlsen()) {
+        sName = "Jesper Olsen's module (.JO)";
+        sVersion = fmt;
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            sOption('smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

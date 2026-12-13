@@ -1,0 +1,125 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: BERO_T0AST
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(4)) return false;
+    var nV, p = 0,
+        drummode, chipmode, chs, ch, i = 0;
+    var ins, ord, ptn, notes, k = 0,
+        j = 0,
+        b;
+    var c = "",
+        loop, t_, t = 0,
+        a_, a = "",
+        c_;
+
+    if (X.c("'T0AST'") && !X.c("'INS'", 5)) {
+        audioModule.headerGroup = 4;
+        // ref T0AST.src.zip/ SoundEnginePlayer.pas, synth.pas
+        // Kudos to BeRo for the tracker sources
+        sName = "Benjamin 'BeRo' Rousseaux's The 0ok Amazing Synth Tracker module (.T0AST)";
+        bDetected = 1;
+        if (X.c("'0OK'", 5)) {
+            nV = 1;
+            sVersion = "v1";
+        } else
+        if (X.c("010001", 5)) {
+            nV = 2;
+            sVersion = "v2";
+        } else {
+            nV = -1;
+            sVersion = "v.unk";
+        }
+
+        function readSongInfo() {
+            if (nV == 1) p = 0x1DA;
+            else if (nV == 2) p = 0x34A;
+            else return;
+            drummode = X.U8(p++);
+            chipmode = X.U8(p++);
+            chs = X.U8(p++);
+            ch = 0;
+            if (chs > 16) {
+                sVersion += "/malformed";
+                return;
+            }
+            for (i = 0; i < 16; i++)
+                if (X.U8(p++)) {
+                    ch++;
+                    p += 3;
+                }
+            ins = 0;
+            for (i = 0; i < 16; i++)
+                if (X.U8(p++)) {
+                    ins++;
+                    p += 25;
+                }
+            ord = X.U16(p, _LE);
+            p += 2 + ord;
+            ptn = 0;
+            notes = 0;
+            for (k = 0; k <= 255; k++)
+                if (X.U8(p++)) { //gotta do what you gotta do
+                    ptn++;
+                    for (i = 0; i < chs; i++) {
+                        j = 0;
+                        while (j < 0x40) {
+                            b = X.U8(p++);
+                            if (b & 0x80) { //RLE!
+                                c = b & 0x7F;
+                                if (c) {
+                                    p++;
+                                    while (c && j < 0x40) {
+                                        notes++;
+                                        j++;
+                                        c--;
+                                    }
+                                } else j++;
+                            } else { //just skipping the note parameters
+                                if (b & 0x01) p++;
+                                if (b & 0x02) p++;
+                                if (b & 0x04) p++;
+                                if (b & 0x08) p++;
+                                if (b & 0x10) p++;
+                                if (b & 0x20) p++;
+                                if (b & 0x40) {
+                                    c = X.U8(p++);
+                                    while (c && j < 0x40) {
+                                        notes++;
+                                        j++;
+                                        c--;
+                                    }
+                                } else {
+                                    notes++;
+                                    j++;
+                                }
+                            }
+                        }
+                    }
+                }
+            loop = X.U8(p++);
+            t_ = X.U32(p, _LE);
+            p += 4;
+            t = X.SC(p, t_, 'CP1252');
+            p += t_;
+            a_ = X.U32(p, _LE);
+            p += 4;
+            a = X.SC(p, a_, 'CP1252');
+            p += a_;
+            c_ = X.U32(p, _LE);
+            p += 4;
+            c = X.SC(p, c_, 'CP1252');
+            p += c_
+            sOption(t);
+            sOption(addEllipsis(a, 0x80), "by: ");
+            sOption(addEllipsis(c, 0x100), 'msg:"', '"');
+            sOption("ch:" + ch + " ins:" + ins + " ord:" + ord + " ptn:" + ptn + " notes:" + notes + " loop:" + loop + " sz:" +
+                outSz(p));
+        }
+        if (X.isVerbose() && nV != -1) readSongInfo();
+    }
+    return audioModule.finish();
+}

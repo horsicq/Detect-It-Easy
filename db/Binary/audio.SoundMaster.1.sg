@@ -1,0 +1,142 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: SOEDE_SOUNDMASTER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var p = 0,
+        base, a6, playp, p1, t = 0,
+        fmt;
+    var x = 0,
+        d0, a3, ord, pos, sz = -1,
+        patchable;
+    var a2, smpip, songsz, smp, smpsz, d3, ssz;
+    var d1;
+
+    function isSoundMaster() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/SoundMaster/Sound%20Master_v1.asm
+        if (!X.c("6000.... 6000.... 6000") || (p = base = a6 = X.I16(2, _BE) + 2) <= 0 || p % 2 ||
+            (playp = X.I16(6, _BE) + 6) <= 0 || playp % 2) return;
+        for (p1 = p + 30; p < p1; p += 2)
+            if (X.c("47FA", p - 2)) break;
+        if (p >= p1) return;
+        var lea1 = p;
+        t = Math.min(X.Sz(), 0x20000);
+        for (; p < t; p += 2)
+            if (X.c("4E75", p - 2)) break;
+        if (p >= X.Sz() || p >= t) return;
+        fmt = 'old';
+        if (X.c("177C0000", p - 8)) {
+            fmt = 'new';
+            p -= 6
+        }
+        if (!X.c("00BFE001", p - 6)) return;
+
+        p = base;
+        x = 1;
+        d0 = 0;
+        if (X.c("1740", p + 6) || X.c("1740", p + 4)) {
+            for (; p < X.Sz(); p += 2)
+                if (X.c("47FA", p - 2)) break;
+            p += X.I16(p, _BE);
+            a6 = p;
+        } else skipold: do { //a one-time "loop" to have a way to break off
+            if (X.c("3C00", p)) {
+                p = lea1;
+                a3 = a6 = p + X.I16(p, _BE);
+                for (; p < X.Sz(); p += 2)
+                    if (X.c("7600", p - 2)) break;
+                a3 += X.I16(p - 4, _BE) + 3;
+                d0 = 7;
+                for (; d0; a3 += 3, x++, d0--) {
+                    if (!X.U16(a3, _BE) && X.U8(a3 + 2) == 1) break;
+                }
+                d0 = X.U8(a3 - 1);
+                break skipold;
+            } else
+            if (X.c("4A00", p + 0x28)) {
+                x++;
+                d0 = X.I16(p + 0x34, _BE)
+            }
+            for (; p < X.Sz(); p += 2)
+                if (X.c("47FA", p - 2)) break;
+            p += X.I16(p, _BE);
+            a6 = p;
+        } while (0);
+        ord = d0;
+
+        for (p = 0xC; p < X.Sz(); p += 2)
+            if (X.c("1743", p - 2)) break;
+        a3 = a6;
+        pos = a6 + X.I16(p, _BE);
+        for (p = 0xC; p < X.Sz(); p += 2)
+            if (X.c("5203", p - 2)) break;
+        sz = -1;
+        patchable = X.c("177C", p + 10);
+        if (patchable) {
+            a2 = base;
+            a3 += X.I16(p + 2, _BE);
+            if (!ord) ord = X.U8(a3);
+            if (fmt == 'new') {
+                for (p = base + 2; p < X.Sz(); p += 2)
+                    if (X.c("41EB", p - 2)) break;
+                a3 = a6;
+                a6 += X.I16(p, _BE);
+                a3 += X.I16(p + 4, _BE);
+                a6 += X.I32(a3, _BE);
+                smpip = a6;
+                songsz = a6 + X.I16(a3 - 2, _BE);
+                smp = smpsz = 0;
+                for (; a6 < X.Sz();) {
+                    d3 = X.I32(a6, _BE);
+                    a6 += 4;
+                    if (d3 > 0 && (ssz = X.U16(a6, _BE) << 1)) {
+                        smp++;
+                        d3 += ssz;
+                        if (smpsz < d3) smpsz = d3;
+                    }
+                    a6 += 6;
+                    if (a6 >= songsz) break
+                }
+            } else { // old format
+                for (p = base + 2; p < X.Sz(); p += 2)
+                    if (X.c("3D70", p - 2)) break;
+                for (; p < X.Sz(); p += 2)
+                    if (X.c("D5F0", p - 2)) break;
+                a3 = a6 + X.I16(p - 4, _BE);
+                a6 += X.I32(a3, _BE);
+                t = a6;
+                a6 += X.U16(p - 0x12, _BE);
+                smpip = a6;
+                smp = smpsz = 0;
+                a3 = a6 + 0x80;
+                for (d1 = 32; d1; d1--) {
+                    if (X.U16(a3, _BE) > 1) {
+                        smp++;
+                        ssz = X.U16(a3, _BE) << 1;
+                        d3 = ssz + X.I32(a6, _BE);
+                        if (smpsz < d3) smpsz = d3;
+                    }
+                    a6 += 4;
+                    a3 += 2
+                }
+                songsz = t + X.U16(p - 8, _BE);
+            }
+            sz = songsz + smpsz
+        }
+        return true
+    }
+    if (isSoundMaster()) {
+        sName = "Michiel J. Soede's Sound Master module (.SM,.SMPRO,.SM3)";
+        sVersion = fmt;
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, '×');
+            if (patchable) sOption('ord:' + ord + ' sz:' + outSz(sz));
+            //else sOption('unpatchable or precooked');
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,76 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: PINK_PRETRACKER_PRT
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var ins, nV, ptn, ord, lp, x = 0,
+        p = 0;
+    var ptnp, i = 0,
+        mpp, wf;
+
+    function isPreTracker() {
+        //ref https://git.platon42.de/chrisly42/PretrackerRaspberryCasket/src/branch/main/src/raspberry_casket.asm lines 257+
+        if (!X.c("'PRT'") || !isWithin(ins = X.U8(0x40), 1, 0x40)) return;
+        if (!isWithin(nV = X.U8(3), 10, 50)) return;
+        if (nV < 30)
+            if (!(ptn = [X.U8(0x3D)])[0] || !(ord = [X.U8(0x3E)])[0] || (lp = [X.U8(0x3C)])[0] > ord[0]) return;
+        x = 1;
+        p = 0x5A;
+        ptnp = [];
+        if (nV >= 30) x = X.U8(p++);
+        if (!x) return;
+        if (nV >= 30) {
+            ord = [];
+            lp = [];
+            ptn = [];
+        }
+        var steps = [];
+        for (i = 0; i < x; i++) {
+            lp.push(X.U8(p++));
+            ptn.push(X.U8(p++));
+            steps.push(X.U8(p++));
+            ord.push(X.U8(p++));
+            ptnp.push(X.U32(p, _BE));
+            p += 4;
+            //_l2r('prt',i,'ord:'+lp[i]+'-'+ord[i]+' ptn:'+ptn[i]+' steps:'+steps[i]+' +pp:'+Hex(ptnp[i]))
+            p += ord[i] * 4 * 2;
+            //if(!ord[i] || ptnp[i] < 0x5B+8) return
+            for (i = 0; i < x; i++) ptnp[i] += p;
+            mpp = (function () {
+                var i = ptnp.indexOf(Math.max.apply(null, ptnp));
+                return [ptnp[i], steps[i]];
+            }());
+            //_l2r('prt',p,outArray(ptnp,16)+' s'+outArray(steps,16)+' ->'+outArray(mpp,16))
+        }
+        //ptn data
+        //_l2r('prt',p,'ptn')
+        //p = mpp[0]+3*mpp[1];
+        //_l2r('prt',p,outArray(X.readBytes(p,6),16))
+        // TODO: Pink's PreTracker WIP
+        return X.Sz() > p
+    }
+    if (isPreTracker()) {
+        sName = "Manfred 'Pink' Linzner's PreTracker module (.PRT)";
+        bDetected = 1;
+        if (nV < 25) sVersion = "v<0.3";
+        else
+        if (nV == 25) sVersion = "v0.3~0.866";
+        else
+        if (nV == 26) sVersion = "v0.87~0.92";
+        else
+        if (isWithin(nV, 27, 29)) sVersion = "v.[0.93~1.5)";
+        else
+        if (nV == 30) sVersion = "v1.5+";
+        else sVersion = "v.TODO";
+        if (X.isVerbose()) {
+            sOptionT(X.SA(0x14, 0x14));
+            if (x > 1) sOption(x, '×');
+            sOptionT(X.SA(0x28, 0x14), "by: ");
+            sOption('ord:' + (lp ? lp + '-' : '') + ord + ' ptn:' + ptn + ' ins:' + ins + ' wf:' + (wf = X.U8(0x41)))
+        }
+    }
+    return audioModule.finish();
+}

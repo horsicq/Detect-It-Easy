@@ -1,0 +1,163 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var z, sig, smpp, ptn, smp, pksmp, dtsmp;
+    var smpsz, notes, vols, i = 0,
+        p = 0,
+        ssz, mptn;
+    var t = 0,
+        v, ord, sv;
+
+    function isThePlayer56X() {
+        //from prowiz /r/TP50a.c & TP60a.c & TP61a.c
+        if (X.Sz() < 7) return false;
+        z = sig = X.c("'P50A'") || X.c("'P60A'") || X.c("'P61A'") ? 4 : 0;
+        smpp = X.U16(z, _BE) + z;
+        ptn = X.U8(z + 2);
+        if (!ptn || ptn > 0x7F) return false;
+        smp = X.U8(z + 3);
+        if (smp & 0x20) return false;
+        pksmp = smp & 0x40;
+        dtsmp = smp & 0x80;
+        smp &= 0x3F;
+        if (!smp || 7 + smp * 6 > X.Sz()) return false;
+        if (pksmp) z += 4;
+        if (smpp < z + 4 + smp * 6 + ptn * 8 || smpp > X.Sz()) return false;
+        smpsz = notes = 0;
+        var unpsmpsz = vols = 0;
+        for (i = 0, p = z + 4; i < smp; i++, p += 6) {
+            if (isWithin(ssz = X.U16(p, _BE), 0x8000, 0xFFDF) || !ssz) return false;
+            if (ssz > 0xFFDF && 0xFFFF - ssz > smp) return false;
+            var spk = X.U8(p + 2) & 0x80,
+                ft = X.U8(p + 2) & 0x7F;
+            if (ft > 0xF || X.U8(p + 3) > 0x40) return false;
+            vols |= X.U8(p + 3);
+            if (isWithin(X.U16(p + 4, _BE), ssz, 0xFFFE)) return false; //lp
+            if (ssz < 0xFF00) {
+                smpsz += ssz << (spk ? 0 : 1);
+                unpsmpsz += ssz << 1
+            }
+        }
+        if (!vols || (pksmp && X.U32(z, _BE) != unpsmpsz)) return false;
+        for (i = 0; i < ptn * 4; i++)
+            if (X.U16(z + 4 + smp * 6 + 2 * i, _BE) + 4 + z + smp * 6 + ptn * 8 > smpp) return false;
+        i = mptn = 0;
+
+        function _5() {
+            for (;
+                (t = X.U8(z + 4 + smp * 6 + ptn * 8 + i)) != 0xFF && i < 0x80; i++) {
+                if (t % 2 || t > ptn * 2) return false;
+                if (t > mptn) mptn = t
+            }
+            mptn >>= 1;
+            return true
+        }
+
+        function _6() {
+            for (;
+                (t = X.U8(z + 4 + smp * 6 + ptn * 8 + i)) != 0xFF && i < 0x80; i++) {
+                if (t > ptn - 1) return false;
+                if (t > mptn) mptn = t
+            }
+            return true
+        }
+        if (_6()) v = 6;
+        else {
+            i = mptn = 0;
+            if (!_5()) return false;
+            v = 5;
+        }
+        if ( /*z+4+smp*6+ptn*8+i > smpp ||*/ !i || i == 0x80) return false;
+        ord = i;
+        mptn++;
+
+        function _is5060() {
+            // A high bit introduces either a back-reference or a complemented note
+            // and repeat count. 0xFF is a valid command immediately after the order list.
+            var start = ord + z + 5 + smp * 6 + ptn * 8;
+            for (var offset = start; offset + 3 <= smpp;) {
+                var value = X.U8(offset);
+                var bytes = value >= 0x80 ? 4 : 3;
+                if (offset + bytes > smpp) return false;
+                if (value === 0x80) {
+                    var distance = X.U16(offset + 2, _BE);
+                    if (distance < 4 || distance > offset + 4 - start) return false;
+                } else {
+                    if (value > 0x80) value = 0xff - value;
+                    if (value > 0x49 || ((value & 1) * 16 + (X.U8(offset + 1) >> 4)) > smp) return false;
+                    if (value >= 2) notes++;
+                }
+                offset += bytes;
+            }
+            return notes > 0;
+        }
+
+        function _is61() {
+            for (i = ord + z + 5 + smp * 6 + ptn * 8; i < smpp; i++) {
+                if ((t = X.U8(i)) == 0x7F) continue;
+                else if (t == 0xFF)
+                    switch (X.U8(i + 1) & 0xC0) {
+                        case 0:
+                            i++;
+                            continue;
+                        case 0x40:
+                            i += 2;
+                            continue;
+                        case 0xC0:
+                            if (i < X.U16(i + 2, _BE) - 1) return false;
+                            i += 3;
+                            continue
+                    }
+                switch (t & 0xF0) {
+                    case 0xF0:
+                        if ((X.U8(i + 1) & 0x1F) > smp) return false;
+                        i += 2;
+                        continue;
+                    case 0x70:
+                        if ((X.U8(i + 1) & 0x1F) > smp) return false;
+                        i += 1;
+                        continue;
+                    case 0xE0:
+                        i += 2;
+                        continue;
+                    case 0x60:
+                        i += 1;
+                        continue
+                }
+                if ((t & 0x80) == 0x80) {
+                    if ((((t << 4) & 0x10) | (X.U8(i + 1) >> 4)) > smp) return false;
+                    i += 3;
+                    continue
+                }
+                if ((((t << 4) & 0x10) | (X.U8(i + 1) >> 4)) > smp) return false;
+                i += 2
+            }
+            return true
+        }
+        if (v === 6) {
+            if (_is5060()) sv = '6.0';
+            else if (_is61()) sv = '6.1';
+            else return false;
+        } else {
+            if (!_is5060()) return false;
+            sv = '5.0';
+        }
+        return true
+    }
+    if (isThePlayer56X()) {
+        sName = "Jarno 'Guru' Paananen's The Player module (.P" + sv[0] + 'X,.P' + sv[0] + sv[2] + 'A)';
+        sVersion = 'v' + sv + 'A';
+        bDetected = 1;
+        if (dtsmp) sVersion = sVersion.appendS('deltasmp', '/');
+        if (pksmp) sVersion = sVersion.appendS('packedsmp', '/');
+        if (X.isVerbose()) {
+            sOption('ord:' + ord + ' ptn:' + (mptn != ptn ? mptn + '/' : '') + ptn + ' smp:' + smp +
+                (notes > 0 ? ' notes:' + notes : '') + ' sz:' + outSz(smpp + smpsz))
+        }
+    }
+    return audioModule.finish();
+}

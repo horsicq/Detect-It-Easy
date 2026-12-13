@@ -1,0 +1,50 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: SHINING8_VOICES_8
+
+meta("audio", "");
+
+function detect() {
+    if (!X.isHeuristicScan() || audioModule.isCertificate()) return false;
+    var soption = "",
+        smp, ptn, smpsz, i = 0,
+        t = 0,
+        j = 0;
+    var tmp0, ord, sz = -1,
+        sname;
+
+    function isVoices_8() { //this is a WIP until someone manages to test the tracker without it freezing up on I/O
+        soption = '';
+        smp = ptn = smpsz = 0;
+        for (i = 0; i < 0x20; i++) {
+            if (charStat(t = X.readBytes(i * 0x20, 0x10), 1).indexOf('allxsc') < 0) return false;
+            var c = t.indexOf(0);
+            if (!c) continue;
+            if (c < 0) return false;
+            for (j = 15; j > c && !t[j];) j--;
+            if (j > c) return false;
+            var ssz = X.U32(i * 0x20 + 0x14, _BE);
+            if (ssz) {
+                smpsz += ssz;
+                smp++
+            }
+        }
+        tmp0 = X.U8(0x480);
+        ord = X.U8(0x481);
+        if (!smpsz || !tmp0 || tmp0 > 0xF || !ord || ord > 0x80) return false;
+        for (i = 0; i < ord; i++)
+            if ((t = X.U8(0x482 + i) + 1) > ptn) ptn = t;
+        if (ptn > 32) return false;
+        for (; i < 128; i++)
+            if (X.U8(0x482 + i)) return false;
+        sz = 0x502 + ptn * 0x800 + smpsz;
+        if (X.Sz() < sz) return false;
+        soption = 'tmp0:' + tmp0 + ' ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(sz);
+        return true
+    }
+    if (isVoices_8()) {
+        sname = "SHINING 8's Voices_8/8CHNL Soundtracker module";
+        _setResult("~audio", sname, '', X.isVerbose() ? soption : '')
+    }
+    return result();
+}

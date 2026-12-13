@@ -1,0 +1,165 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: DELWICHE_MADTRACKER2
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var nV, bad, ord, loop, ptn, trk, flags;
+    var ins, smp, hasdrums, dptn, p = 0,
+        addp, msg = "";
+    var vst2, igskip, smpszs, insszs, inss, smps, extsmp;
+    var hkhd, hksz, showmsg, artist = "",
+        i = 0,
+        env, q;
+    var fl, t = 0,
+        dtlen, slen, sfl;
+
+    if (X.c("'MT20'") && X.Sz() >= 0x184 && X.U8(9) == 2 &&
+        X.U16(0x70) < 64 && X.U16(0x6A) <= 0x100) {
+        audioModule.headerGroup = 2;
+        //ref https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_mt2.cpp
+        sName = "Yannick Delwiche's MadTracker 2 module (.MT2)";
+        nV = X.U8(8);
+        bDetected = 1;
+        sVersion = "v" + X.U8(9) + "." + nV.toString(16).padStart(2, '0');
+        bad = "";
+        ord = X.U16(0x6A);
+        loop = X.U16(0x6C);
+        ptn = X.U16(0x6E);
+        trk = X.U16(0x70);
+        flags = X.U32(0x76);
+        ins = X.U16(0x7A);
+        smp = X.U16(0x7C);
+        hasdrums = X.U16(0x17E) != 0; //:477
+        if (hasdrums) dptn = X.U16(0x180);
+        else dptn = 0; // this one line's :789
+        p = 0x184 + (hasdrums ? 0x112 : 0); //180 = filehdr+hasdrums+orders
+        addp = p + X.U32(p - 4);
+        msg = "";
+        vst2 = 0;
+        igskip = 0;
+        //_log("addp @"+Hex(addp));
+        smpszs = [];
+        insszs = [];
+        inss = [];
+        smps = [];
+        extsmp = [];
+        while (p < addp) { //:578
+            hkhd = X.SA(p, 4);
+            hksz = X.U32(p + 4);
+            p += 8;
+            switch (hkhd) {
+                case "MSG":
+                    showmsg = X.U8(p);
+                    msg = X.SC(p + 1, hksz - 1, 'CP1252')
+                        .replace("\r", "\n").replace("\n\n", "\n");
+                    break;
+                case "SUM":
+                    artist = X.SC(p + 6, hksz - 6, 'CP1252');
+                    if (artist == "Unregistered") artist == "";
+                    break;
+                case "VST2":
+                    vst2 = X.U32(p);
+                    break;
+            }
+            p += hksz
+        }
+        //_log("ptns @"+Hex(p));
+        if (p > addp) bad = bad.addIfNone("!badaddsz");
+        else if (p > X.Sz()) bad = bad.addIfNone("!short");
+        else {
+            for (i = 0; i < ptn && p < X.Sz(); i++) p += 6 + ((X.U32(p + 2) + 1) & ~1)
+            //_log("drums? @"+Hex(p));
+            if (hasdrums) { //:786
+                for (i = 0; i < dptn && p < X.Sz(); i++) { //:811
+                    p += 2 + X.U16(p) * 32
+                }
+            }
+            //_log("atmt @"+Hex(p));
+            if (flags & 2) { //automation; 8 is drum autn., 0x10 is master autn.
+                env = trk + (flags & 8) + ((nV >= 0x50) ? vst2 : 0) + ((flags & 0x10) ? 1 : 0);
+                for (q = 0; q < ptn; q++)
+                    for (var e = 0; e < env && p + 4 <= X.Sz(); e++) {
+                        if (nV >= 3) {
+                            fl = X.U32(p);
+                            p += 8
+                        } else {
+                            fl = X.U16(p);
+                            p += 4
+                        }
+                        while (fl) {
+                            if (fl & 1) p += 0x104;
+                            fl >>= 1;
+                            if (fl < 0) fl = -fl //fixes something suspiciously like a JS glitch
+                        }
+                    }
+            }
+        }
+        //_log("ins @"+Hex(p));
+        if (p > X.Sz()) bad = bad.addIfNone("!short");
+        else {
+            for (i = 0; i < 255; i++) {
+                if (!msg && inss.length < 3) {
+                    t = X.SC(p, 0x20, 'CP1252');
+                    if (t.trim() != "") inss.push(t)
+                }
+                dtlen = X.U32(p + 0x20);
+                if (dtlen == 0x20) dtlen += 0x18C;
+                if (nV > 1 && dtlen) dtlen += 4;
+                if (dtlen) igskip += X.U16(p + 0x24) << 3;
+                p += 0x24 + dtlen;
+            }
+        }
+        //_log("smp @"+Hex(p));
+        if (p > X.Sz()) bad = bad.addIfNone("!short");
+        else {
+            for (i = 0; i < 256; i++) {
+                if (!msg) {
+                    t = X.SA(p, 0x20);
+                    if (i < smp && t.trim() != "") smps.push(t)
+                }
+                dtlen = X.U32(p + 32);
+                p += 0x24;
+                if (dtlen && i < smp) {
+                    slen = X.U32(p);
+                    sfl = X.U8(p + 10);
+                    if (sfl & 5) smpszs.push({
+                        "ext": 1,
+                        "slen": 0
+                    });
+                    else if (slen) smpszs.push({
+                        "ext": 0,
+                        "slen": slen
+                    });
+                    p += dtlen;
+                }
+            }
+            p += igskip;
+            if (p > X.Sz()) bad = bad.addIfNone("!short");
+            else
+                for (i = 0; i < smp && p < X.Sz(); i++) {
+                    if (smpszs[i]["ext"]) {
+                        slen = X.U32(p);
+                        p += 0x10;
+                        extsmp.push(X.SA(p, slen));
+                        p += slen;
+                    } else p += smpszs[i]["slen"];
+                }
+        }
+        if (bad != "") sVersion += "/malformed" + bad
+        if (X.isVerbose()) {
+            sOptionT(X.SA(0x2A, 0x40));
+            if (msg != "")
+                if (showmsg) sOption(addEllipsis(msg, 0x80), "msg: ");
+                else sOption("(" + addEllipsis(msg, 0x80) + ")", "msg: ");
+            else if (inss.length) sOption("\"" + addEllipsis(inss.join(" "), 200) + "\"", "ins/msg:");
+            else if (smps.length) sOption("\"" + addEllipsis(smps.join(" "), 200) + "\"", "smp/msg:");
+            sOption("ord:" + ord + " loop:" + loop + " ptn:" + ptn + (hasdrums ? "+" + dptn : "") + " ins:" + ins +
+                " smp:" + smp + (extsmp.length > 0 ? " ext.smp: [" + extsmp.join(",") + "]" : "") +
+                " trk:" + trk + (hasdrums ? "+8" : "") + (vst2 ? ("vst2:" + vst2) : "") + " sz:" + outSz(p))
+        }
+    }
+    return audioModule.finish();
+}

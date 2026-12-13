@@ -1,0 +1,48 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: ELYSSIS_AMUSIC_AMD
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var i = 0,
+        smps, ptn, notes, p = 0,
+        trk, r = 0;
+    var c = "",
+        sz = -1;
+
+    if (X.c("'<o'EF'QU'EE'RoR'", 0x426) || X.c("'MaDoKaN96'", 0x426)) {
+        audioModule.headerGroup = 1;
+        //ref http://modland.com/pub/documents/format_documentation/AMusic%20(.amd).txt
+        sName = "Elyssis AMUSiC module (.AMD)";
+        bDetected = 1;
+        if (X.SA(0x426, 1) != "<") sVersion = "xms rip-off";
+        else sVersion = '<o∩QUεRoR/ε£¥$$ì$ v101%';
+        if (X.U8(0x42F) == 0x11) sVersion = sVersion.appendS('packed', '/');
+        if (X.isVerbose()) {
+            sOptionT(X.SA(0, 0x18));
+            sOptionT(X.SA(0x18, 0x18), "by: ");
+            for (i = 0, smps = []; i < 26; i++) smps.push(X.SC(0x30 + i * 0x22, 0x16, 'CP437').replaceAll('\xFF', ' ').trim())
+            sOptionT(addEllipsis(smps.filter(funSampleName).join(" "), 0x100, 0xA0), 'smp/msg:"', '"')
+            ptn = X.U8(0x3A5) + 1;
+            notes = -1;
+            if (X.U8(0x42F) == 0x11) {
+                p = 0x430 + ptn * 18;
+                trk = X.U16(p);
+                p += 2;
+                for (i = 0; i < trk && p < X.Sz(); i++)
+                    for (r = 0, p += 2; r < 64 && p < X.Sz();)
+                        if ((c = X.U8(p++)) & 0x80) r += c & 0x7F;
+                        else {
+                            p += 2;
+                            r++;
+                            notes++
+                        }
+                sz = p;
+            } else sz = 0x430 + ptn * 0x6C0;
+            sOption("ord:" + X.U8(0x3A4) + " ptn:" + ptn + (sz > 0 ? ' sz:' + outSz(sz) : ''));
+        }
+    }
+    return audioModule.finish();
+}

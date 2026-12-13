@@ -1,0 +1,100 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: ROBHUBBARD_RH
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var a2, d4, smp, d3, a4, a3, d5;
+    var d1, a0, d0, d2, b, songsz, sz = -1;
+    var steps, x = 0;
+
+    function isRobHubbardRH() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/RobHubbard/src/RobHubbard_v7.asm
+        //the FX files not included -- TODO
+        if (!X.c("6000.... 6000.... 6000.... 6000.... 6000....  41FA.... ........ 4E7541FA"))
+            return false; //Check2
+        a2 = 0x40;
+        d4 = 8;
+        do { //loop2
+            if (X.U16(a2, _BE) == 0x2418) break;
+            a2 += 2;
+            d4--
+        } while (d4);
+        if (!d4) return false; //found2
+        smp = d3 = X.U8(a2 - 1) + 1;
+        a2 = 0x36;
+        d4 = 5;
+        do { //loop3
+            if (X.U16(a2, _BE) == 0x41FA) break;
+            a2 += 2;
+            d4--
+        } while (d4);
+        if (!d4) return false; //found3
+        a2 += 2;
+        a4 = a2;
+        d4 = a2 + X.U16(a2, _BE) + 2; //minus a3 = moduleptr, 0 in our case
+        if (X.U16(a4 + 2, _BE) == 0xD1FC) d4 += 0x40;
+        a3 = d4 - 2; //again +moduleptr; then moduleptr[a6] = a3 (puts in sampleptr); a6 += 4;
+        d5 = 0;
+        a2 = a3;
+        do { //loop4
+            d1 = X.U32(a3, _BE);
+            if (d1 > 0x10000) return false;
+            d1 += 6;
+            d5 += d1;
+            a3 += d1;
+            d3--
+        } while (d3);
+        if (X.U16(a3, _BE) != 0x4E71) return false; //at the EOF now
+        a3 = 0;
+        a0 = 130 + a3;
+        d0 = 10;
+        do { //loop
+            if (X.U16(a0, _BE) == 0x41EB) {
+                a0 += 2;
+                break
+            }
+            a0 += 2;
+            d0--;
+        } while (d0);
+        if (!d0) return false; //else found
+        d1 = 0;
+        d2 = X.U16(a0, _BE);
+        a3 += d2;
+        do { //hop
+            a3 += 18;
+            d1++;
+        } while (X.U16(a3, _BE));
+        d2 = a2 - a3;
+        do { //petla
+            b = X.U8(a3);
+            if (b != 0x84)
+                if (b != 0x85) {
+                    a3++;
+                    d2--;
+                    if (d2 < 0) break;
+                    else continue
+                }
+            d0++;
+            a3++;
+            d2--
+        } while (d2 >= 0);
+        songsz = d4;
+        sz = d4 + d5;
+        steps = d0;
+        x = d1;
+        return true;
+    }
+    if (X.isDeepScan() && isRobHubbardRH()) {
+        sName = "Rob Hubbard's module (.RH)";
+        sVersion = "v1.4";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, "×");
+            sOption("smp:" + smp + " steps:" + steps + " songsz:" + songsz + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

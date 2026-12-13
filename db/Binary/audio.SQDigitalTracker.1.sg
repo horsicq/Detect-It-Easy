@@ -1,0 +1,70 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: SQDIGITALTRACKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var tempo, ord, loop, sz = -1,
+        i = 0,
+        bnk, sec;
+    var title = "",
+        smp, ptn, t = 0;
+
+    function isSQDigitalTracker() {
+        //ref https://bitbucket.org/zxtune/zxtune/src/develop/src/formats/chiptune/digital/sqdigitaltracker.cpp
+        if (X.Sz() < 0x4400) return false;
+        if (X.U8(0x100) != 0x7C && X.U8(0x11F) != 0x7C) return false; //title surrounded by | |
+        if (charStat(X.readBytes(0x100, 0x20), 1).indexOf('allasc') < 0) return false;
+        if (X.U8(0x204) != 0xFF) return false;
+        tempo = X.U8(0x210);
+        if (!isWithin(tempo, 2, 10)) return false;
+        ord = X.U8(0x212) + 1;
+        if (!isWithin(ord, 1, 0x65)) return false;
+        loop = X.U8(0x211);
+        if (loop >= ord) return false;
+        if (charStat(X.readBytes(0x300, 0x80), 1).indexOf('allasc') < 0) return false;
+        sz = 0x4000; //var regions = [];
+        for (i = 0; i < 8; i++) { // check layouts, calc size
+            if (X.U8(0xC0 + i * 4)) return false; //address, lower byte
+            if (!isWithin(X.U8(0xC0 + i * 4 + 1), 0x80, 0xC0)) return false; //address, higher byte
+            if (!isWithin((bnk = X.U8(0xC0 + i * 4 + 2)), 0x58, 0x5F)) return false; //bank
+            if (!isWithin((sec = X.U8(0xC0 + i * 4 + 3)), 1, 0x80)) return false; //sectors
+            var lst = X.U16(0xC0 + i * 4),
+                lsz = sec << 8;
+            bnk &= 7;
+            //if(lst >= 0xC000 && lst+lsz <= 0x10000) regions[bnk] = [sz, lsz];
+            sz += lsz
+        }
+        if (sz > X.Sz()) return false;
+        sz += 0x400; // data at the end; tracker settings? nobody'll miss it, but...
+        //_l2r('sqd',0x4400,'regions:'+outArray(regions,16))
+        title = X.SC(0x101, 0x1E, "CP1251").trim();
+        for (i = smp = 0; i < 0x10; i++) { //sample info parser
+            if (X.U8(0x120 + i * 8 + 4) > 1) return false;
+            //             var rst = X.U16(0x120+i*8), rlp = X.U16(0x120+i*8+2);
+            //             if(rst < 0x8000 || rst < rlp) continue;
+            //             bnk = X.U8(0x120+i*8+5) & 7; var smpbase = rst < 0xC000? 0x8000: 0xC000;
+            // //_l2r('sqd',0x120+i*4,'used bank #'+bnk+' at '+Hex(rst)+'..'+Hex(rlp))
+            //             if(typeof regions[bnk] != "undefined") {
+            //                 smp++;
+            //                 var ssz = Math.min(0x10000-rst,regions[bnk][1]), sp = regions[bnk][0] + rst - smpbase;
+            //             }
+        }
+        for (i = ptn = 0; i < 100; i++)
+            if ((t = X.U8(0x1A0 + i)) > 0x1F) return false;
+            else if (ptn < t) ptn = t;
+        ptn++;
+        return true
+    }
+    if (isSQDigitalTracker()) {
+        sName = "D.J.Sham's SQ Digital Tracker module (.SQD,.M)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(title);
+            sOption('tempo:' + tempo + ' ord:' + ord + (loop ? ' loop:' + loop : '') + ' ptn:' + ptn + ' sz:' + outSz(sz));
+        }
+    }
+    return audioModule.finish();
+}

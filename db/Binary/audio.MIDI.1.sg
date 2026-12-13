@@ -1,0 +1,108 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: STANDARD_MIDI
+// Standard MIDI Files RP-001. Track names and copyright are distinct events.
+meta("audio", "Standard MIDI File (.SMF,.MID)");
+
+function detect() {
+    if (!audioModule.eligible(2) || !X.c("'MThd'")) return false;
+    var start = 8 + X.U32(4, _BE);
+    var format = X.U16(8, _BE);
+    if (!X.c("'MTrk'", start) || format > 2) return false;
+
+    audioModule.headerGroup = 2;
+    bDetected = true;
+    sVersion = "v1.0 t." + format + [":one track", ":tracks", ":tracks+tempo"][format];
+    var tracks = X.U16(10, _BE);
+    if (tracks > 1) sOption(tracks, "trk:");
+    if (format === 0 && tracks !== 1) sVersion += "/malformed!badvertrk";
+    var division = X.U16(12, _BE);
+    var position = start, maxTick = 0, eventsLeft = 100000;
+    var tempos = [], texts = [], complete = tracks > 0 && tracks <= 1024;
+
+    function readTrack(track, end) {
+        var tick = 0, running = 0;
+        function readVariable() {
+            var value = 0;
+            for (var i = 0; i < 4 && position < end; i++) {
+                var byte = X.U8(position++);
+                value = value * 128 + (byte & 127);
+                if (byte < 128) return value;
+            }
+            return -1;
+        }
+        while (position < end && eventsLeft-- > 0) {
+            var delta = readVariable();
+            if (delta < 0 || position >= end) return false;
+            tick += delta;
+            var status = X.U8(position);
+            if (status >= 128) {
+                position++;
+                running = status < 0xF0 ? status : 0;
+            } else if (running) status = running;
+            else return false;
+
+            if (status < 0xF0) {
+                var count = (status & 0xE0) === 0xC0 ? 1 : 2;
+                if (position + count > end) return false;
+                while (count--) if (X.U8(position++) >= 128) return false;
+                continue;
+            }
+            if (status !== 0xFF && status !== 0xF0 && status !== 0xF7) return false;
+            if (position >= end) return false;
+            var kind = status === 0xFF ? X.U8(position++) : -1;
+            var size = readVariable();
+            if (size < 0 || size > end - position) return false;
+            if (kind === 0x2F) {
+                maxTick = Math.max(maxTick, tick);
+                return size === 0 && position === end;
+            }
+            if (kind === 0x51) {
+                if (size !== 3 || tempos.length >= 4096) return false;
+                var tempo = X.U24(position, _BE);
+                if (!tempo || (format === 1 && track !== 0)) return false;
+                tempos.push([tick, tempo]);
+            } else if (kind >= 1 && kind <= 3 && size && size <= 512 && texts.length < 12) {
+                var text = X.SC(position, size, "CP932").trim();
+                var label = kind === 2 ? "copyright" : kind === 1 ? "text" :
+                    track === 0 && format !== 2 ? "sequence" : "track " + (track + 1);
+                if (text) texts.push(label + ": " + addEllipsis(text, 128));
+            }
+            position += size;
+        }
+        return false;
+    }
+
+    for (var n = 0; n < tracks && n < 1024; n++) {
+        if (position + 8 > X.Sz() || !X.c("'MTrk'", position)) {
+            sVersion += "/malformed!badtrk";
+            complete = false;
+            break;
+        }
+        var end = position + 8 + X.U32(position + 4, _BE);
+        if (end > X.Sz()) {
+            sVersion += "/malformed!short";
+            complete = false;
+            break;
+        }
+        position += 8;
+        if (X.isVerbose() && complete && !readTrack(n, end)) complete = false;
+        position = end;
+    }
+    if (X.isVerbose()) {
+        for (var j = 0; j < texts.length; j++) sOption(texts[j]);
+        if (complete && format < 2 && division && division < 0x8000 && maxTick && (format || tracks === 1)) {
+            var last = 0, speed = 500000, elapsed = 0;
+            for (var k = 0; k < tempos.length; k++) {
+                elapsed += (tempos[k][0] - last) * speed / division;
+                last = tempos[k][0];
+                speed = tempos[k][1];
+            }
+            elapsed += (maxTick - last) * speed / division;
+            var duration = audioDurationMs(elapsed / 1000);
+            if (duration) sOption(duration, "duration (calculated): ");
+        }
+        sOption(outSz(position), "sz:");
+    }
+    return audioModule.finish();
+}

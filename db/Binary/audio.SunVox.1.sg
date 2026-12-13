@@ -1,0 +1,78 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: NIGHTRADIO_SUNVOX
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(4)) return false;
+    var p = 0,
+        t = 0,
+        bpm, spd, tme, ptn, blk;
+    var hkhd, hksz, nV, aV, i = 0,
+        nB;
+
+    if (X.c("'SVOX'00000000")) {
+        audioModule.headerGroup = 4;
+        sName = "Alexander 'NightRadio' Zolotov's SunVox module (.SUNVOX)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            p = 8;
+            t = '';
+            bpm = 0;
+            spd = 0;
+            tme = 0;
+            ptn = 0;
+            blk = 0;
+            while (p < X.Sz()) {
+                hkhd = X.SA(p, 4);
+                if (charStat(hkhd).indexOf('allasc') < 0) break;
+                hksz = X.U32(p + 4, _LE);
+                p += 8;
+                switch (hkhd) {
+                    case "VERS":
+                        nV = X.U32(p, _LE);
+                        aV = [];
+                        for (i = 0; i < 4; i++) aV[3 - i] = (nV >> (8 * i)) & 0xFF;
+                        sVersion += "v" + aV.join(".");
+                        break;
+                    case "BVER":
+                        nB = X.U32(p, _LE);
+                        if (nB != nV) {
+                            aV = [];
+                            for (i = 0; i < 4; i++) aV[3 - i] = (nB >> (8 * i)) & 0xFF;
+                            sVersion += "/v" + aV.join(".");
+                        }
+                        break;
+                    case "NAME":
+                        t = X.SA(p, hksz);
+                        break;
+                    case "BPM ":
+                        bpm = X.U32(p, _LE);
+                        break;
+                    case "SPED":
+                        spd = X.U32(p, _LE);
+                        break;
+                    case "TIME":
+                        tme = X.U32(p, _LE);
+                        break;
+                    case "SNAM":
+                        blk++;
+                        break;
+                    case "PDTA":
+                        ptn++;
+                        break;
+                }
+                p += hksz;
+            }
+            sOptionT(t);
+            if (bpm > 0) sOption(bpm, "bpm:");
+            if (spd > 0) sOption(spd, "spd:");
+            if (tme > 0) sOption(tme, "len:");
+            if (ptn > 0) sOption(ptn, "ptn:");
+            if (blk > 0) sOption(blk, "blk:");
+            sOption(outSz(p), 'sz:')
+        }
+    }
+    return audioModule.finish();
+}

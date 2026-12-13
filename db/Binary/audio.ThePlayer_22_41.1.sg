@@ -1,0 +1,63 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var ptn, smp, volofs, i = 0,
+        smpsz, ssz, ord;
+    var p = 0,
+        sp, sz = -1;
+
+    function isThePlayer22to41() {
+        //ref prowiz /r/TP22a.c & TP30a.c & TP40.c & TP41a.c
+        if (!X.c("'P22A'") && !X.c("'P30A'") && !X.c("'P40A'") && !X.c("'P40B'") && !X.c("'P41A'")) return false;
+        ptn = X.U8(4);
+        smp = X.U8(6);
+        volofs = (X.SA(1, 3) == '41A') ? 0x20 : 0x22;
+        if (ptn > 0x7F || !smp || smp > 0x1F) return false;
+        for (i = 0; i < smp; i++) {
+            if (!isWithin(X.U16(volofs + i * 16, _BE), 1, 0x40)) return false;
+            if (volofs == 0x20 && X.U16(volofs + 2 + i * 16, _BE) % 74) return false; //incorrect finetune in 4.1a
+        }
+        for (i = smpsz = 0; i < smp; i++) {
+            ssz = X.U16(24 + i * 16, _BE) << 1;
+            //_l2r('p2~4',24+i*16,'ssz['+i+'] = '+ssz);
+            if (!ssz || ssz > 0xFFFE || (X.U16(30 + i * 16, _BE) << 1) > ssz + 2) return false;
+            smpsz += ssz
+        }
+        if (smpsz <= 4) return false;
+        if (X.SA(1, 1) < '4') ord = (X.U8(5) >> 1) - 1;
+        else ord = X.U8(5);
+        p = 0x10 + smp * 0x10;
+        var trkp = X.U32(8, _BE),
+            trktp = X.U32(0xC, _BE),
+            smpp = X.U32(0x10, _BE),
+            memofs = 0;
+        if (p != trktp) {
+            memofs = trktp - p;
+            trkp -= memofs;
+            trktp -= memofs;
+            smpp -= memofs
+        }
+        if (!isWithin(trkp, p, X.Sz()) || !isWithin(trktp, p, X.Sz()) || !isWithin(smpp, p, X.Sz())) return false;
+        for (i = p = 0; i < smp; i++)
+            if (volofs == 0x20 && X.U16(volofs + 2 + i * 16, _BE) > 0x456) continue;
+            else if ((sp = X.U32(20 + i * 16, _BE)) > p) {
+            p = sp - memofs;
+            ssz = X.U16(24 + i * 16, _BE)
+        }
+        sz = 4 + smpp + p + (ssz << 1);
+        return true
+    }
+    if (isThePlayer22to41()) {
+        sName = "Jarno 'Guru' Paananen's The Player module (." + X.SA(0, 2) + 'X,.' + X.SA(0, 4) + ')';
+        sVersion = 'v' + X.SA(1, 1) + '.' + X.SA(2, 2);
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOption('ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

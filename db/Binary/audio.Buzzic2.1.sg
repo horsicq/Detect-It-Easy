@@ -1,0 +1,85 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: STEPANOV_BUZZIC2
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var gvol, bpm, startpos, ord, looping, nV, p = 0;
+    var sz = -1,
+        bad, maxptn, maxtrk, maxtml, ptn, trk;
+    var trks, i = 0,
+        t = 0,
+        ptns, ins, inss, totalops;
+
+    function isBuzzic2() {
+        //from the app sources
+        if (!X.c("'buz2'0200")) return;
+        gvol = X.F32(8);
+        if (!isWithin(gvol, 0, 2)) return;
+        bpm = X.U32(0xC);
+        if (!isWithin(bpm, 10, 200)) return;
+        startpos = X.U32(0x10);
+        ord = X.U32(0x14) + 1;
+        if (startpos >= ord) return;
+        looping = X.U8(0x18);
+        if (looping > 1) return;
+        nV = X.U16(6);
+        p = 0x9C;
+        sz = -1;
+        bad = "";
+        maxptn = maxtrk = 64;
+        maxtml /*max template melody length*/ = 128;
+        ptn = X.U32(p);
+        trk = X.U32(p + 4);
+        p += 8;
+        if (nV >= 1) {
+            maxptn = X.I32(p);
+            maxtrk = X.I32(p + 4);
+            maxtml = X.I32(p + 8);
+            p += 12
+        }
+        p += maxptn * 16 + maxtrk * maxtml;
+        trks = [];
+        for (i = 0; i < 64; i++) {
+            t = X.SA(p, 0x40).trim();
+            if (t != "") trks.push(t);
+            p += 0x40
+        }
+        ptns = [];
+        for (i = 0; i < 64; i++) {
+            t = X.SA(p, 0x40).trim();
+            if (t != "") ptns.push(t);
+            p += 0x40
+        }
+        ins = X.U32(p);
+        p += 4;
+        if (p > X.Sz()) return;
+        inss = [];
+        totalops = 0;
+        for (i = 0; i < ins; i++) {
+            t = X.SA(p, 0x80).trim();
+            if (t != "") inss.push(t);
+            var opcnt = X.U32(p + 0x184);
+            totalops += opcnt;
+            p += 0x2410 + opcnt * 0x228;
+        }
+        sz = p;
+        if (sz > X.Sz()) bad = bad.addIfNone('!short');
+        return true;
+    }
+    if (isBuzzic2()) {
+        sName = "Andrey Stepanov's Buzzic module (.buz2)";
+        bDetected = 1;
+        sVersion = 'v2.' + nV.padStart(2, '0');
+        if (X.isVerbose()) {
+            //sOptionT(addEllipsis(trks.join(','),0xA0,0x80),'trks:"','"');
+            //sOptionT(addEllipsis(ptns.join(','),0xA0,0x80),'ptns:"','"');
+            //sOptionT(addEllipsis(inss.join(','),0xA0,0x80),'insts:"','"');
+            sOption('bpm:' + bpm + ' trk:' + trk + ' ptn:' + ptn + ' ins:' + ins + ' g.vol:' + Math.round(gvol * 100) + '% ops:' +
+                totalops + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

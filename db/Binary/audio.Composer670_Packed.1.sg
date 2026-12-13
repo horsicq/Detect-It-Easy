@@ -1,0 +1,79 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: TRAN_CDFM_COMPOSER670_CO
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var spd, ord, ptn, smp, opl, lp, smpp;
+    var p = 0,
+        i = 0,
+        ptnpt, smpsz, notes, ptnp, bad;
+    var ptnend, r = 0,
+        sz = -1;
+
+    function isComposer670() {
+        spd = X.U8(0);
+        if (!isWithin(spd, 1, 15)) return false;
+        ord = X.U8(1);
+        if (!ord || ord >= 128) return false;
+        ptn = X.U8(2);
+        if (!ptn) return false; //while 0 is possible, there's no way we'll reliably detect the file then
+        smp = X.U8(3);
+        if (smp > 0x20) return false;
+        opl = X.U8(4);
+        lp = X.U8(5);
+        if (lp > ord) return false;
+        smpp = X.U32(6);
+        if (smpp > X.Sz()) return false;
+        p = 0xA;
+        for (i = 0; i < ord; i++)
+            if (X.U8(p++) >= ptn) return false;
+        ptnpt = p;
+        p += ptn * 4;
+        for (i = smpsz = 0; i < smp; i++, p += 16) {
+            if (X.U32(p)) return false;
+            var _l = X.U32(p + 4),
+                _ls = X.U32(p + 8),
+                _le = X.U32(p + 12);
+            if (!_l || _l > 0xFFFFF) return false;
+            smpsz += _l;
+            if (_le < 0xFFFFF && (_le > _l || _ls > _le)) return false
+        }
+        for (i = 0; i < opl; i++, p += 11) {
+            if (X.U8(p) & 0xF0) return false;
+            if (X.U8(p + 5) & 0xFC) return false;
+            if (X.U8(p + 10) & 0xFC) return false;
+        }
+        for (i = notes = 0, ptnp = p, bad = false; i < ptn; i++) {
+            p = ptnp + X.U32(ptnpt + i * 4);
+            if (p > smpp - 3) return false;
+            if (i >= ptn - 1) ptnend = smpp;
+            else ptnend = ptnp + X.U32(ptnpt + i * 4 + 4);
+            if (!isWithin(ptnend - p, 3, 0x1000)) return false;
+            for (r = 0; p < ptnend;) {
+                var cmd = X.U8(p++);
+                if (cmd <= 0xC) {
+                    p += 2;
+                    notes++
+                } else if (cmd >= 0x20 && cmd <= 0x2C) p++;
+                else if (cmd == 0x40) r += X.U8(p++);
+                else if (cmd == 0x60) break;
+                else return false
+            }
+            if (r > 64) return false
+        }
+        sz = smpsz + smpp;
+        return opl + smp > 0
+    }
+    if (isComposer670()) {
+        sName = "CDFM/Composer 670 module (.670)";
+        sVersion = 'compact';
+        bDetected = 1;
+        if (bad) sVersion = sVersion.appendS("malformed!badptn", '/');
+        if (X.isVerbose()) sOption('spd:' + spd + ' ord:' + ord + (lp ? ' lp:' + lp : '') + ' ptn:' + ptn + ' smp:' + smp +
+            ' fm:' + opl + ' notes:' + notes + ' sz:' + outSz(sz))
+    }
+    return audioModule.finish();
+}

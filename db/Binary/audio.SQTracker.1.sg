@@ -1,0 +1,81 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KOUDELKA_SCALEXQJETATRACKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var sz = -1,
+        smptp, orntp, ptntp, postp, lpp, membase;
+    var i = 0,
+        b, ord, ptn, t = 0,
+        p = 0,
+        len;
+    var j3;
+
+    function isSQTracker() {
+        //ref https://ay.strangled.net/Ay_Emul30.src.7z/Players.pas -> FoundSQT
+        if (X.Sz() < 17) return false;
+        sz = X.U16(0);
+        if (X.Sz() < sz) return false;
+        smptp = X.U16(2);
+        if (smptp < 10) return false; //samples table ptr
+        orntp = X.U16(4);
+        ptntp = X.U16(6); //ornaments & patterns table ptrs
+        postp = X.U16(8);
+        lpp = X.U16(0xA); //positions table ptr & loop ptr
+        if (orntp <= smptp + 1) return false;
+        if (ptntp < orntp) return false;
+        if (postp <= ptntp) return false;
+        if (lpp < postp) return false;
+        membase = smptp - 10; //to eventually realign to file, not memory
+        if (lpp - membase >= sz) return false;
+        i = postp - membase;
+        b = X.U8(i);
+        if (!b) return false; //can't have 0 patterns
+        ord = 0;
+        ptn = 0;
+        while (b) { //find the highest pattern #
+            if (i + 7 >= sz) return false;
+            ord++;
+            if (ptn < (t = b & 0x7F)) ptn = t;
+            i += 2;
+            b = X.U8(i);
+            if (ptn < (t = b & 0x7F)) ptn = t;
+            i += 2;
+            b = X.U8(i);
+            if (ptn < (t = b & 0x7F)) ptn = t;
+            i += 3;
+            b = X.U8(i)
+        }
+        ptn++;
+        p = X.U16(smptp - membase + 2);
+        if (p - ptntp != ptn * 2) return false;
+        p = 12;
+        len = i + 7;
+        if (len != sz) return false;
+        t = X.U16(12);
+        for (i = 1; i <= (orntp - smptp) >> 1; i++) {
+            p += 2;
+            j3 = X.U16(p);
+            if (j3 - t != 0x62 && (sz != 1337 || ord != 10 || ptn != 11)) return false;
+            t = j3;
+        }
+        for (i = 1; i <= (ptntp - orntp) >> 1; i++) {
+            p += 2;
+            j3 = X.U16(p);
+            if (j3 - t != 0x22) return false;
+            t = j3;
+        }
+
+        return true;
+    }
+    if (isSQTracker()) {
+        sName = "Jiří 'George' Koudelka's Scalex Qjeta Tracker module (.SQT)";
+        sVersion = "compiled";
+        bDetected = 1;
+        sOption('ord:' + ord + ' ptn:' + ptn + ' sz:' + outSz(sz))
+    }
+    return audioModule.finish();
+}

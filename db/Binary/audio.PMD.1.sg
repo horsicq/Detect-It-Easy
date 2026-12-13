@@ -1,0 +1,149 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: KAJAPON_PROFESSIONALMD_M
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var nV, debug = 0,
+        i = 0,
+        oldchn, p = 0,
+        j = 0,
+        t = 0;
+    var rhosz, rhysz, rho, rhy, oldrhy, q, bad;
+    var ttype, extra, sV, extrap, extra_type, fnames, n;
+    var title = "",
+        artist = "",
+        arenji, rem;
+
+    function isPMD() {
+        // ref https://raw.githubusercontent.com/ValleyBell/MidiConverters/master/pmd_SeqFormat.txt
+        // & https://web.archive.org/web/20220928062748/https://lithcore.cn/2318/
+        // & https://github.com/mistydemeo/pmdmini/blob/master/src/pmdmini.c
+        // & https://gitlab.com/bunnylin/supersakura/blob/dev/doc/mus/pmd.md
+        // & https://github.com/stuerp/foo_input_pmd/blob/master/PMD/PMD.cpp
+        if (X.Sz() < 37 || !isWithin(nV = X.I8(0), -1, 2 /*0xF*/ )) return false;
+        if (X.U16(1) == 0x1A) var nptr = 13;
+        else if (X.U16(1) == 0x18) var nptr = 12;
+        else return false;
+
+        function re(p, t) {
+            if (debug > 1) _l2r('pmd', p, t);
+            return false
+        }
+
+        function trktxt(n) {
+            if (n < 0) return '??';
+            else if (n < 6) return 'FM ' + (n + 1);
+            else if (n < 9) return 'SSG ' + (n - 5);
+            else if (n === 9) return 'OPNA ADPCM B';
+            else if (n === 10) return 'OPNA Rhythm';
+            else if (n === 11) return 'Rhythm Subs';
+            else if (n === 12) return 'FM insts';
+            else return '??'
+        }
+        var trkpt = []; //debug
+        for (i = 0, oldchn = X.U16(1); i < nptr; i++) { //ptrs to the 11 tracks, rhythm funcs, (maybe optionally?) FM insts
+            p = X.U16(1 + i * 2);
+            if ( /*p &&*/ !isWithin(p, 0x1A, X.Sz() - 1)) return re(p, '!badtrkp');
+            trkpt.push(Hex(p + 1) + ': ' + trktxt(i)); //debug
+            if (isWithin(i, 1, 11) && X.U8(p) != 0x80) return re(p, '!badtrkend' + X.U8(p)); //data blocks end in 80h
+            if (isWithin(i, 1, 10) && p <= oldchn) return re(p, '!badtrkp'); // not sorted right
+            if (!i && X.U8(p) == 0xC6)
+                for (j = p + 1; j < p + 9; j += 2)
+                    if ((t = X.U16(j)) && !isWithin(t, p, X.Sz() - 1)) return re(p, '!badC6trkp');
+            oldchn = p;
+        }
+        //_l2r('pmd','',trkpt.join(' || ')); //debug
+        rhosz = (X.U16(0x17) - X.U16(0x15) - 1);
+        rhysz = (X.U16(0x19) - X.U16(0x17) - 2) >> 1;
+        rho = rhy = 0;
+        var rhy1 = oldrhy = 0,
+            rhy0 = 0xFFFFFF;
+        if (rhosz > 0)
+            for (q = X.U16(0x15) + 1; q < X.U16(0x17) + 1; q++) {
+                //rhythm subroutine orderlist, most likely? the first byte seems to be the number of loops
+                t = X.U8(q);
+                //_l2r('rho',q,'#'+Hex(t))
+                if (t == 0x80) break;
+                if (t >= rhy && t < 0x80) rhy = t + 1; //just sometimes, rhy-orderlist items like F6 happen
+                rho++
+            }
+        if (rhysz > 0 && rhosz > 0)
+            for (q = X.U16(0x17) + 1; q < rhy0 && q < X.U16(0x19) - 1 && rhy1 < rhy; q += 2) {
+                //rhythm subroutine pointers; the last 2 bytes are probably about the version
+                t = X.U16(q) + 1;
+                //_l2r('rhy',q,'*'+Hex(t))
+                if (!isWithin(t, q, X.Sz())) break; //_l2r('rhy',q,'OOBrhyptr '+Hex(t));
+                if (!rhy1) rhy0 = t;
+                if (t >= 0xFE00 || X.U16(0x19) - q < 2) break;
+                rhy1++;
+                oldrhy = t;
+            }
+        bad = '';
+        ttype = '';
+        extra = -1;
+        sV = '';
+        if (rhysz >= 4) {
+            extrap = p - 3;
+            extra_type = X.U8(extrap + 2);
+            if (!isWithin(extra_type, 0x40, 0x4F)) bad = bad.addIfNone('!badxtype' + Hex(extra_type));
+            if (extra_type < 0x42) ttype = "PCP/P86";
+            else if (extra_type < 0x48) ttype = "PPS";
+            else if (nV == -1) ttype = "FM Towns";
+            else ttype = "PPZ";
+            extra = X.U16(extrap, _LE) + 1;
+            if (!isWithin(extra, 1, X.Sz()))
+                bad = bad.addIfNone('!' + Hex(extra) + ' out of ' + Hex(extrap - 1));
+            else
+                for (i = 0; i < 4; i++) {
+                    p = X.U16(extra + i * 2, _LE);
+                    if (p < 27 || p + 1 > X.Sz()) bad = bad.addIfNone('!extrapOOB' + Hex(extra))
+                }
+        }
+        //else _l2r('fe',p-1,'version?'+Hex(X.U8(p-1)));
+        return true
+    }
+    if (isPMD()) {
+        bDetected = 1;
+        sName = "Masahiro 'Kajapon' Kajihara's Professional Music Driver module (.M,.M2)";
+        sVersion = nV >= 0 ? 'v' + nV + '/' + ['OPN/OPNA', 'OPM', 'OPL2', , , , , , , , , , , , , , ][nV] : '';
+        sVersion = sVersion.appendS( /*'t'+Hex(extra_type).substr(0,2)+":"+*/ ttype /*+" tagptrs:"+Hex(extra)*/ , ' ');
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            fnames = [];
+            if (extra > 0) {
+                if (extra_type >= 0x48) {
+                    n = X.SC(X.U16(extra, _LE) + 1, 0x100, "Shift_JIS");
+                    extra += 2;
+                    if (n != "") fnames.push("PPZ:" + n)
+                }
+                if (extra_type >= 0x42) {
+                    n = X.SC(X.U16(extra, _LE) + 1, 0x100, "Shift_JIS");
+                    extra += 2;
+                    if (n != "") fnames.push("PPS:" + n)
+                }
+                n = X.SC(X.U16(extra, _LE) + 1, 0x100, "Shift_JIS");
+                extra += 2;
+                if (n != "") fnames.push("PPC/P86:" + n);
+                title = X.SC(X.U16(extra, _LE) + 1, 0x100, "Shift_JIS");
+                if (title == "\x1A") title = "";
+                artist = X.SC(X.U16(extra + 2, _LE) + 1, 0x100, "Shift_JIS");
+                if (artist == "\x1A") artist = "";
+                arenji = X.SC(X.U16(extra + 4, _LE) + 1, 0x100, "Shift_JIS");
+                if (arenji == "\x1A") arenji = "";
+                rem = X.SC(X.U16(extra + 6, _LE) + 1, 0x100, "Shift_JIS");
+                if (rem == "\x1A") rem = "";
+                sOption(title);
+                sOption(artist, "by: ");
+                sOption(arenji, "mixed by: ");
+                sOption(rem);
+                sOption(fnames.join(", "), "fn: ");
+            }
+            t = X.U8(X.U16(0x15) + 1);
+            sOption('rhyord:' + rho + (rho ? (t ? '×' + t : '') + ' rhy:' + rhy : ''))
+        }
+    }
+    return audioModule.finish();
+}

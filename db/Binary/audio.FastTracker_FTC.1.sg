@@ -1,0 +1,62 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: ORIONSAND_FASTTRACKER_FTC
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var notet, ptnp, p = 0,
+        ptn, ord = 0, lp, ofs;
+    var sz = -1;
+
+    function isFTC() {
+        //from https://ay.strangled.net/Ay_Emul30.src.7z /Players.pas → FoundFTC
+        //if(X.c("'Module: '") && X.c("';Fast Tracker v1.00'", 0x32)) // we KNOW someone broke this in their music
+        if (X.Sz() < 0xD7) return;
+        const max = Math.min(0x10000, X.Sz());
+        switch (X.U8(0x32)) {
+            case 0x3B:
+                notet = 0;
+                break;
+            case 1:
+                notet = 1;
+            case 2:
+                notet = 2;
+            default:
+                return
+        }
+        if ((ptnp = X.U16(0x4B)) >= X.Sz()) return false;
+        if (X.U16(0x92) <= X.U16(0x52)) return false;
+        for (p = 0xD4, ptn = 0; p < 0x1D4 && p < X.Sz() && X.U8(p) < 0x80; p += 2, ord++) ptn = Math.max(ptn, X.U8(p) + 1);
+        lp = X.U8(0x46);
+        if (p >= 0x1D4 || lp > ord) return;
+        ofs = X.U16(ptnp) - (ptn * 6 + ptnp + 2);
+        if (ofs < 0) return;
+        if (X.U16(0x52) - ofs >= X.Sz() || ptnp >= X.U16(0x52) - ofs || X.U16(0x92) - ofs >= X.Sz()) return;
+        var ornpm = 0xFFFF,
+            ornpM = 0,
+            msmpp = 0;
+        for (p = 0x52; p < 0x92; p += 2) msmpp = Math.max(msmpp, X.U16(p));
+        for (; p < 0xD4; p += 2) {
+            ornpm = Math.min(ornpm, X.U16(p));
+            ornpM = Math.max(ornpM, X.U16(p))
+        }
+        if (msmpp - ofs >= Math.min(65534, X.Sz()) || ornpm - ofs >= max || ornpM - ofs >= max ||
+            msmpp <= ptnp || msmpp + 3 + (X.U8(msmpp - ofs + 2) + 1) * 5 != ornpm) return;
+        sz = msmpp + 3 + (X.U8(msmpp - ofs + 2) + 1) * 2 - ofs;
+        if (sz < ptnp) return false;
+        return true
+    }
+    if (isFTC()) {
+        sName = "S.'Orion' Matveev & A.'Sand' Plużnikov's Fast Tracker module (.FTС)";
+        //Сергей Матвеев & Александр Плужников
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(X.SA(8, 0x2A));
+            sOption('ord:' + (lp > 0 ? '(' + lp + '-)' : '') + ord + ' ptn:' + ptn + (ofs ? ' ofs:' + Hex(ofs) : '') + ' sz:' +
+                outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

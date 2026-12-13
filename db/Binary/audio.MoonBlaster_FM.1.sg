@@ -1,0 +1,91 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: MOONBLASTER_FM
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var v, bad, p = 0,
+        poss, posu, ord, lp;
+    var tempo0, hz50, title = "",
+        wk, ptn, i = 0,
+        seg;
+    var ptnc, ptnsz;
+
+    if (X.c("'MBMS'10") && (v = X.U8(5)) <= 2 && X.Sz() > 6 + 812) {
+        audioModule.headerGroup = 2;
+        //ref https://gitlab.com/torihino/roboplay/-/blob/master/players/src/mfm.c?ref_type=heads ← load_song_data
+        sName = "R.Schrijvers & M.Delorme's MoonBlaster for MoonSound FM module (.MFM)";
+        bDetected = 1;
+        switch (v) {
+            case 0:
+                sVersion = 'edit_mode';
+                break;
+            case 1:
+                sVersion = 'user_mode';
+                break;
+            case 2:
+                sVersion = 'raw_mode'
+        }
+        bad = '';
+        p = 6;
+        poss = [];
+        posu = []; // positions and unique positons
+        if (v != 1) {
+            poss = X.readBytes(p, 220);
+            p += 220
+        }
+        ord = X.U8(p) + 1;
+        lp = X.U8(p + 1);
+        tempo0 = X.U8(p + 554);
+        hz50 = X.U8(p + 555);
+        title = X.SC(p + 718, 50, 'CP1250').trim();
+        wk = X.SC(p + 804, 8, 'CP1250').trim();
+        p += 812;
+        if (wk != 'NONE') sVersion = sVersion.appendS('+' + wk + '.MWK', '/');
+        sVersion += hz50 ? '@50Hz#OPL4' : '@60Hz#OPL4';
+        if (v == 1) {
+            poss = X.readBytes(p, ord);
+            p += ord
+        }
+        for (ptn = i = 0; i < poss.length; i++) {
+            if (poss[i] >= ptn) ptn = poss[i] + 1;
+            if (!posu.includes(ptn)) posu.push(ptn)
+        }
+        if (ptn > 80 || posu.length > 79) bad = bad.addIfNone('!badptnno');
+        if (v == 1) p += ptn * 2;
+        else if (v == 0) p += 80 * 2; // skip pattern addresses
+        seg = 0;
+        if (v == 2) {
+            seg++;
+            p += 0x4000;
+            ptnc = 40
+        } else {
+            ptnsz = X.U16(p);
+            ptnc = X.U8(p + 2);
+            p += 3
+        }
+        while (ptnc && seg < 3) {
+            p += ptnsz;
+            if (v != 2) {
+                ptnsz = X.U16(p);
+                ptnc = X.U16(p + 2);
+                p += 3;
+                seg++
+            }
+            if (p > X.Sz()) bad = bad.addIfNone('!short');
+            if (!ptnsz) break
+        }
+        if (v == 0) p += 1040; // instr metadata
+
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            sOption(title);
+            sOption('tempo0:' + tempo0 + ' ord:' + ord +
+                ' ptn:' + (posu.length < ptn ? posu.length + '/' : '') + ptn +
+                ' seg:' + (seg + 1) + ' sz:' + outSz(p));
+        }
+    }
+    return audioModule.finish();
+}

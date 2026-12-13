@@ -1,0 +1,97 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: GEHRMANN_SOUNDCONTROL_SCT
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var p = 0,
+        title = "",
+        a2, a3, sz = -1,
+        d2, a4;
+    var d1, ord, voc, d3, d4, smp, x = 0;
+    var nv, sv, ptn;
+
+    function isSoundcontrol() {
+        //from https://gitlab.com/uade-music-player/uade/-/raw/master/amigasrc/players/wanted_team/Soundcontrol/src/Soundcontrol_v3.asm
+        if (!X.c("0003", 0x20))
+            if (!X.c("0002", 0x20) || X.U32(0x1C, _BE)) return;
+        if (X.U16(0x10, _BE)) return;
+        if ((p = X.I16(0x12, _BE)) < 0 || p % 2) return;
+        if (!X.c("FFFF0000 0400", p + 0x3E)) return;
+        title = X.readBytes(0, 0x10);
+        if (charStat(title, 1).indexOf('allasc') < 0) return;
+        title = decEncoding(title, "CP437");
+        a2 = 0;
+        a3 = sz = 0x40 + X.U32(0x10, _BE);
+        d2 = X.U32(0x14, _BE);
+        sz += d2;
+        a4 = sz;
+        d1 = X.U32(0x18, _BE);
+        sz += d1 + X.U32(0x1C, _BE);
+        d2 -= 0x400;
+        if (X.Sz() < sz) return;
+        ord = d1 = Util.divu64(d1, 12);
+        d1--;
+        voc = 0;
+        for (d3 = 6; d3; d3--, a4 += 2)
+            for (p = a4, d4 = ord; d4; d4--, p += 12)
+                if (X.U16(p, _BE)) {
+                    voc++;
+                    break
+                }
+        a3 += 0x43C;
+        smp = d3 = 0;
+        while (d2 > d3) {
+            d4 = X.U32(a3, _BE);
+            a3 += d4;
+            d3 += d4;
+            smp++
+        }
+        x = 1;
+        nv = 0;
+        sv = '';
+        if (X.U32(0x1C, _BE)) //crude fixes, go
+            switch (sz) {
+                case 95960:
+                    x = 2; //hndongame2; fallthrough
+                case 54544:
+                    sv = 'v4.0';
+                    break; //hndtitle
+                case 81906:
+                    sv = 'v5.0';
+                    break //hndintro
+            }
+        else
+            switch (sz) {
+                case 126446:
+                    x = 3;
+                    sv = 'v3.0';
+                    break; //number9
+                case 136612:
+                    x = 2;
+                    sv = 'v3.0';
+                    break; //domination 1
+                case 154704:
+                    x = 2; //dynatsong; fallthrough
+                case 103808:
+                    sv = 'v3.2';
+                    break; //eleven6
+            }
+        for (p = 0x40, ptn = 0; p < 0x240; p += 2)
+            if (X.U16(p, _BE)) ptn++;
+        return true
+    }
+    if (isSoundcontrol()) {
+        sName = "Holger Gehrmann's Soundcontrol module (.SCT)";
+        sVersion = sv;
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOptionT(title);
+            if (x > 1) sOption(x, '×');
+            sOption('ch:' + voc + ' ord:' + ord + ' ptn:' + ptn + ' smp:' + smp + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

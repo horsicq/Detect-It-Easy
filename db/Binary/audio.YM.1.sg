@@ -1,0 +1,122 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: LEONARD_YM
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(4)) return false;
+    var bad, frm, smp, voc, loop, ddn, sV;
+    var p = 0,
+        i = 0,
+        ds, mixblk, t = 0,
+        t_, a = "";
+    var a_, c = "",
+        c_;
+
+    if (/YM\d!/.test(X.SA(0, 4)) || X.c("'YM3b!'") ||
+        /YMT\dLeOnArD!/.test(X.SA(0, 0xC)) || X.c("'MIX1LeOnArD!'")) {
+        audioModule.headerGroup = 4;
+        //ref https://github.com/cpcsdk/libstsound/blob/master/Ymload.cpp
+        bDetected = 1;
+        bad = '';
+        frm = smp = voc = loop = ddn = 0;
+        sName = "Arnaud 'Leonard' Carré's ST-Sound chiptune stream (.YM)";
+        sV = X.SA(0, 4).replace(/!/g, "");
+        switch (sV) {
+            case "YM1":
+                sVersion = "YM1";
+                break;
+            case "YM2":
+                sVersion = "MADMAX specific";
+                break;
+            case "YM3":
+                sVersion = "YM-Atari";
+                break;
+            case "YM3b":
+                sVersion = "YM-Atari+loopinfo";
+                loop = X.U32(X.Sz() - 4, _LE);
+                break;
+            case "YM4":
+                sVersion = "YM-Atari extended";
+                break;
+            case "YM5":
+            case "YM6":
+                sVersion = "Generic YM2149 extended";
+                break;
+            case "MIX1":
+                sVersion = "Atari Remix digital";
+                break;
+            case "YMT1":
+            case "YMT2":
+                sVersion = "YM-Tracker";
+                break;
+        }
+        if (["YM2", "YM3", "YM3b" /*,"YM4"*/ ].indexOf(sV) >= 0) //No YM4 in the wilderness, ignoring
+            frm = Util.divu64(X.Sz() - 4, 14);
+        if (["YM5", "YM6", "YMT1", "YMT2", "MIX1"].indexOf(sV) >= 0) {
+            if (X.SA(4, 8) != "LeOnArD!") bad = bad.addIfNone('!badsig');
+            if ((["YM6!", "YMT1", "YMT2"].indexOf(sV) >= 0) &&
+                (X.SA(X.Sz() - 4) != "End!")) bad = bad.addIfNone('!badfilesz');
+            //if(sV==="YM4") p=0x1C; else
+            if (["YM5", "YM6"].indexOf(sV) >= 0) {
+                ddn = X.U16(0x14, _BE);
+                loop = X.U32(0x1C, _BE);
+                p = X.U16(0x20, _BE) + 0x22;
+                for (i = 0; i < ddn; i++) {
+                    ds = X.U16(p, _BE);
+                    p += 2 + ds;
+                    if (p >= X.Sz()) {
+                        bad = bad.addIfNone('!tooshort');
+                        break
+                    }
+                }
+            } else
+            if (sV === "MIX1") {
+                p = 0x18;
+                smp = X.U32(0x10, _BE);
+                mixblk = X.U32(0x14, _BE);
+                for (i = 0; i < mixblk; i++) p += 12; //u32 smpst,smplen; u16 repeat,rplfreq skipped
+            } else
+            if (["YMT1", "YMT2"].indexOf(sV) >= 0) {
+                ddn = X.U16(0x18, _BE);
+                voc = X.U16(0x0D, _BE);
+                frm = X.U32(0x10, _BE);
+                p = 0x1E;
+            }
+            //read the three tags from here
+            if (p >= X.Sz()) bad = bad.addIfNone('!nodata');
+            else {
+                t = p;
+                t_ = X.fSig(p, TOEOF, "00") - p;
+                if (t_ >= 0) {
+                    p += t_ + 1;
+                    a = p;
+                    a_ = X.fSig(p, TOEOF, "00") - p;
+                    p += a_ + 1;
+                    c = p;
+                    c_ = X.fSig(p, TOEOF, "00") - p;
+                    p += c_ + 1;
+                    if (["YM5", "YM6"].indexOf(sV) >= 0)
+                        if (!X.c("'End!'", p + ((frm = X.U32(0xC, _BE)) << 4))) {
+                            bad = bad.addIfNone('!badframes');
+                            sOption("frm/frames: " + (frm << 4) + "/" + (X.Sz() - p - 4))
+                        }
+                }
+            }
+            if (X.isVerbose()) {
+                sOptionT(X.SA(t, t_));
+                sOptionT(X.SA(a, a_), "by: ");
+                sOptionT(X.SA(c, c_));
+            }
+        }
+        if (X.isVerbose()) {
+            if (voc) sOption(voc, "voc:");
+            if (smp) sOption(outSz(p + smp), 'sz:');
+            if (ddn) sOption(ddn, "digidrums:")
+            if (frm) sOption('len:' + frm + ' sz:' + outSz(p + (frm << 4) + 4));
+        }
+        if (bad != '') sVersion = sVersion.appendS('malformed' + bad, '/')
+    }
+    return audioModule.finish();
+}

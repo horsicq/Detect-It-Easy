@@ -1,0 +1,65 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: JASKIER_THETAMUSICCOMPOSER_TM2
+
+meta("audio", "");
+if (typeof parseAtariBinary === "undefined") includeScript("chunkparsers");
+
+function detect() {
+    if (!audioModule.eligible(4)) return false;
+    var bin, bad, ins, p0, p = 0,
+        t = 0,
+        ptn;
+    var ord, pt, q;
+
+    if (X.Sz() >= 0x386 && isWithin(X.U8(0x25), 1, 4) && (bin = parseAtariBinary())[0] > 0 &&
+        X.c("0E158D", 6) && X.c("8D150E", 0x1A) && X.U16(0x1D) == bin[1][0][1] &&
+        (X.c("'TMC SONG FILE 2.0'", 9) || X.c("D4CDC3A0 D3CFCEC7A0 C6C9CCC5A0 B2AEB0", 9))) {
+        audioModule.headerGroup = 4;
+        //ref http://atariki.krap.pl/index.php/TM2
+        sName = "Marcin 'Jaskier' Lewandowski's Theta Music Composer (.TM2)";
+        sVersion = 'v2.0';
+        bDetected = 1;
+        bad = '';
+        //        sOption(decAnsi(6,0x17,CPATASCII,0,Chars0to1FATASCII))
+        for (ins = 0, p0 = 0x10000, p = 0x86; p < 0x106; p++) {
+            t = ((X.U8(p + 0x280) << 8) | X.U8(p)) - X.U16(2) + 6;
+            if (t < 0) break;
+            if (t > 0)
+                if (!isWithin(t, 0x380, bin[1][0][1] + 6)) bad = bad.addIfNone('!badinsp');
+                else {
+                    if (p0 > t) p0 = t;
+                    if (X.U8(t) != 0xFF) ins++
+                }
+        }
+        for (ptn = 0, p = 0x106; p < 0x206; p++) {
+            t = ((X.U8(p + 0x100) << 8) | X.U8(p)) - X.U16(2) + 6;
+            if (t < 0) break;
+            if (t > 0)
+                if (!isWithin(t, 0x380, bin[1][0][1])) bad = bad.addIfNone('!badptnp');
+                else {
+                    if (p0 > t) p0 = t;
+                    if (X.U8(t) != 0xFF) ptn++
+                } //some patterns may be actually used despite being empty
+        }
+        for (ord = (p0 - 0x386) / 0x11, p = 0x386, pt = -1; p < p0; p += 0x11) {
+            for (q = p + 1; q < p + 0x11; q += 2)
+                if (X.U8(q) >= pt) pt = X.U8(q) + 1; //actually used pattern number
+            if (isWithin(X.U8(p + 16), 0x41, 0x7F)) bad = bad.addIfNone('!badord');
+            if (X.I8(p + 16) <= 0) break //loop or end
+        }
+        if (bad.length) sVersion = sVersion.appendS('malformed' + bad, '/');
+        if (X.isVerbose()) {
+            for (p = 0x26, t = ''; p < 0x86; p += 0x20)
+                t = t.appendS(decAnsi(p, 0x20, CPATASCII, 0, Chars0to1FATASCII).trim(), ' | ');
+            sOption(t);
+            if (!(t = X.U8(0x1F))) t = 'mono';
+            else if (isWithin(t, 1, 0x3F)) t = 'stereo';
+            else if (isWithin(t, 0x40, 0x7F)) t = 'RMT stereo';
+            else t = 'quadro';
+            sOption('ch:' + t + ' spd0:' + X.U8(0x24) + ' ticks:' + X.U8(0x25) + ' ord:' + ord +
+                ' ptn:' + ptn + (pt != ptn ? '/' + pt : '') + ' ins:' + ins + ' sz:' + outSz(bin[0]))
+        }
+    }
+    return audioModule.finish();
+}

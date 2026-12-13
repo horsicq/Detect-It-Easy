@@ -1,0 +1,60 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: ASC_ADVANCEDSOUNDMASTER_V1
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var ptntp, ord, smptp, orntp, ptn, i = 0,
+        p = 0;
+    var j = 0,
+        bad, sz = -1,
+        delay, loop, pt, pa;
+
+    function isASC1() { //basically ASC0 + loop pos
+        //ref https://ay.strangled.net/Ay_Emul30.src.7z/Players.pas -> FoundASC1
+        if (X.Sz() < 9) return false;
+        ptntp = X.U16(2, _LE);
+        ord = X.U8(8); //patterns table ptr & num of positions
+        if (ptntp - ord != 9 && ptntp - ord != 72) return false;
+        smptp = X.U16(4, _LE);
+        if (smptp > X.Sz()) return false; //samples table ptr
+        orntp = X.U16(6, _LE);
+        if (orntp > X.Sz()) return false; //ornaments table ptr
+        if (X.U16(smptp, _LE) != 0x40 || X.U16(orntp, _LE) != 0x40) return false;
+        ptn = 0;
+        for (i = 0; i < ord; i++) {
+            p = X.U8(9 + i);
+            if (ptn < p) ptn = p
+        }
+        ptn++;
+        if (X.U16(ptntp, _LE) != ptn * 6) return false;
+        j = X.U16(orntp + 0x40 - 2, _LE) + orntp;
+        while ((j < X.Sz()) && (j < 65535) && !(X.U8(j) & 0x40)) j += 2;
+        bad = '';
+        if (j > 65534 || j >= X.Sz())
+            if (X.isHeuristicScan()) bad = '/malformed!short';
+            else return false;
+        sz = j + 2;
+        delay = X.U8(0);
+        loop = X.U8(1);
+        return true
+    }
+    if (isASC1()) {
+        sName = "A.'Andrew Strikes Code' Sendetskii/Power of Sound's ASC/Advanced Sound Master module (.ASC)";
+        sVersion = 'v1.x-2.x' + bad;
+        bDetected = 1;
+        //TODO find out how exactly to credit this one
+        if (X.isVerbose()) {
+            pt = X.fSig(8, 0x80, "'ASM COMPILATION OF '") + 0x13;
+            if (pt > 8) {
+                pa = X.fSig(pt + 0x13, 0x20, "' BY '");
+                sOptionT(X.SA(pt, pa - pt));
+                sOptionT(X.SA(pa + 4, 0x14), 'by: ')
+            }
+            sOption('ord:' + ord + ' ptn:' + ptn + ' delay:' + delay + ' loop:' + loop + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

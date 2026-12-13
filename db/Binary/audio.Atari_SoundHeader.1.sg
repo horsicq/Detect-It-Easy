@@ -1,0 +1,73 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: ATARIST_SOUNDHEADER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var p = 0,
+        title = "",
+        artist = "",
+        yr, totaltime, i = 0,
+        x = 0;
+    var t = 0,
+        j = 0,
+        tlen, hd, tag;
+
+    if (X.c("'SNDH'", 0x0C) && (X.isHeuristicScan() || X.c("6000............6000"))) {
+        audioModule.headerGroup = 2;
+        //ref https://sndh.atari.org/files/sndhv21.txt
+        sName = "Atari ST Sound Header module (.SND,.SNDH)";
+        sVersion = "uncompressed";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            p = 0x10;
+            title = artist = yr = "";
+            totaltime = i = 0;
+            x = 1;
+            while (i < 10 && p < X.Sz()) {
+                t = X.SA(p, 4);
+                if (t === "TIME") {
+                    for (j = 0; j < x; j++) totaltime += X.U16(p + 4 + j * 2, _BE);
+                    tlen = 4 + x * 2 - 1;
+                    if ((p + tlen + 1) % 2) tlen++;
+                } else {
+                    t = X.SA(p, Math.min(X.Sz() - p), 0x100);
+                    tlen = t.length
+                }
+                if (tlen >= 4) {
+                    hd = t.substr(0, 4);
+                    tag = t.substr(4, tlen);
+                    switch (hd) {
+                        case "TITL":
+                            if (tag.substr(0, 7) != "Unknown") title = tag;
+                            break;
+                        case "COMM":
+                            if (tag.substr(0, 7) != "Unknown") artist = tag;
+                            break;
+                        case "YEAR":
+                            yr = tag;
+                            break;
+                        case "HDNS":
+                            i = 8;
+                            break;
+                        default:
+                            if (/##\d\d/.test(hd)) x = hd.slice(2, 4);
+                            else if (/#!\d\d/.test(hd))
+                                if ((p + tlen + 1) % 1) tlen++;
+                            break;
+                    }
+                }
+                p += tlen + 1;
+                i++
+            }
+            sOptionT(title);
+            if (x > "01") sOption(x, "×");
+            sOptionT(artist, "by: ");
+            sOptionT(yr, "'");
+            if (totaltime) sOption(secondsToTimeStr(totaltime, "time:"));
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,104 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: AMADEUSVOXON_FLASHTRACKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var debug = 0,
+        ordp, ornp, smpp, orn, smp, ord;
+    var sz = -1;
+
+    function isFLS() {
+        //from https://ay.strangled.net/Ay_Emul30.src.7z/Players.pas -> FoundFLS
+        if (X.Sz() < 0x34) return;
+        var orda, ptna, smpa, p, cura, mp, maxd, dif, i, j;
+
+        function re(m) {
+            if (debug > 0) _log('[isFLS]@' + Hex(p) + ': ' + m);
+            return
+        }
+
+        function ValidSmpP() {
+            return p >= 12 + orn * 2 && !((p - orn * 2) % 6)
+        }
+
+        function ValidSmpParams(o) {
+            var lp = X.U8(o),
+                lpsz = X.U8(o + 1);
+            if (lp > 0x20) return;
+            if (!lp) {
+                if (!isWithin(lpsz, 1, 0x20)) return;
+            } else if (!isWithin(lpsz, 1, 0x21 - lp)) return;
+            return true
+        }
+        ordp = X.U16(0);
+        ornp = X.U16(2);
+        smpp = X.U16(4);
+        orn = smpp - ornp;
+        if (!isWithin(orn, 0, 30) || orn % 2) return;
+        orn >>= 1;
+        orda = ordp;
+        smp = ordp - smpp;
+        if (smp <= 0 || smp > 16 * 4 || smp % 4) return;
+        smp >>= 2;
+        ptna = X.U16(6);
+        ord = ptna - orda - 1;
+        if (!isWithin(ord, 1, 256)) return;
+        if (X.Sz() < 12 + ord + 1 + 36 * smp + 34 * orn + 3 - 1) return;
+        p = 6;
+        mp = 6 + orn * 2 + smp * 4;
+        maxd = X.Sz() + 1 - mp;
+        mp += 31 * 6;
+        if (mp > X.Sz() + 1 - ord - 1 - 3) {
+            mp = X.Sz() + 1 - ord - 1 - 3;
+            if (mp % 2) --mp;
+        }
+        while (p < mp) {
+            cura = X.U16(p);
+            dif = cura - orda;
+            if (!isWithin(dif, 1, maxd)) break;
+            if (ValidSmpP() && p + 6 < mp && ValidSmpParams(p)) {
+                smpa = X.U16(p + 2);
+                if ((!orn || smpa - X.I16(p - 2) == 32) &&
+                    (smp == 1 && orda - smpa == 32 * 3 ||
+                        smp > 1 && ValidSmpParams(p + 4) && X.I16(p + 6) - smpa == 32 * 3
+                    )
+                ) break;
+            }
+            if (cura < ptna) return re('!cura < ptna: ' + Hex(cura) + ' < ' + Hex(ptna));
+            p += 2;
+        }
+        if (!ValidSmpP()) return re('!post-cycle invalid smp ofs');
+        mp = p + smp * 4;
+        if (mp > X.Sz() + 1 - ord - 1 - 3) return;
+        maxd = X.Sz() + 1 - mp;
+        var ic = 0; //heuristic time
+        for (i = 0; i < smp; i++, p += 4) {
+            if (!ValidSmpParams(p)) ic++;
+            if (ic > 1) return re('!badsmpparams');
+            cura = X.U16(p + 2);
+            dif = cura - orda;
+            if (!isWithin(dif, 1, maxd)) return re('!bad cura-orda');
+        }
+        for (i = 0; i < ord; i++, p++)
+            if (!isWithin(X.U8(p), 1, 31)) return re('!badpos');
+        if (X.U8(p)) return re('!badordendmarker');
+        j = ptna - p - 1;
+        if ((ornp - j) % 2 || (smpp - j) % 2) return re('!odd orna or smpa');
+        orda -= j;
+        if (orda % 2) return re('!odd orda');
+        sz = X.U16(orda - 2) + 0x60 - j;
+        if (sz <= orda) return re('!size<=orda');
+        return true;
+    }
+    if (isFLS()) {
+        sName = "Amadeus Voxon/Flash Inc.'s Flash Tracker module (.FLS)";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            sOption('ord:' + ord + ' smp:' + smp + ' orn:' + orn + ' sz:' + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

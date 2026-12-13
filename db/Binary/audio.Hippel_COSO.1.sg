@@ -1,0 +1,53 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: HIPPEL_CO
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var a2, d6, d7, d0, a1, ptn, smp;
+    var a0, smpsz, sz = -1,
+        x = 0;
+
+    function isJHCoSo() {
+        //from uade Jochen_Hippel_COSO player, check routine @ e476t
+        //initplayer disassembly: d e5c0 500
+        if (!X.c("'COSO'")) return false;
+        if (!X.c("'TFMX'", 0x20)) return false;
+        if (!X.I16(0x30, _BE) || !X.I16(0x40, _BE)) return false;
+        var songsz = X.I32(0x1C, _BE);
+        if (songsz > X.Sz()) return false;
+        //@e4ac:
+        a2 = X.I32(4, _BE);
+        d6 = d7 = 0;
+        d0 = X.I16(0x24, _BE); //ord?
+        do {
+            if (a1 > X.Sz()) return false;
+            a1 = X.I16(a2, _BE);
+            a2 += 2;
+            if (X.U8(a1) === 0xE2)
+                if (X.U8(a1 + 1) & 0x80) d7++;
+                else d6++;
+            d0--
+        } while (d0 >= 0);
+        if (d7 >= d6) return false;
+        ptn = X.I16(0x28, _BE) + 1;
+        smp = X.I16(0x32, _BE);
+        a0 = X.I32(0x18, _BE) + smp * 10; //_log("a0:"+Hex(a0));
+        smpsz = X.I32(a0 - 10, _BE) + X.I16(a0 - 6, _BE) * 2;
+        sz = songsz + smpsz;
+        x = X.I16(0x30, _BE);
+        return true
+    }
+    if (X.isDeepScan() && isJHCoSo()) {
+        sName = "Jochen 'Mad Max' Hippel's module (.HIPC)";
+        sVersion = "packed";
+        bDetected = 1;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, "×");
+            sOption("ptn:" + ptn + " smp:" + smp + " sz:" + outSz(sz));
+        }
+    }
+    return audioModule.finish();
+}

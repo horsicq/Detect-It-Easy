@@ -1,0 +1,60 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: LAVE_DIGITALMUSICMAKER
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var i = 0,
+        ptnsz, ptn, j = 0,
+        tempo, loop, ord;
+    var hss, bad, smp, smpst, smplm, smplp;
+
+    function isDMM() {
+        // ref https://bitbucket.org/zxtune/zxtune/src/develop/src/formats/chiptune/digital/digitalmusicmaker.cpp
+        for (i = 0; i < 6; i++)
+            if (!(0xC0 <= X.U8(i * 2 + 1) <= 0xFF)) return false;
+        ptnsz = X.U8(0x0C);
+        if (ptnsz & 0x87) return false;
+        ptn = -1;
+        for (i = 0; i < 0x32; i++) {
+            j = X.U8(0x0E + i);
+            if (j > 0x17) return false;
+            if (j > ptn) ptn = j;
+        }
+        ptn++;
+        tempo = X.U8(0x40);
+        if (tempo < 3 || tempo > 30) return false;
+        loop = X.U8(0x41);
+        if (loop > 0x32) return false;
+        ord = X.U8(0x43);
+        if (!ord || ord > 0x32) return false;
+        hss = X.U8(0x44);
+        if (hss < 2 || hss > 0x38) return false;
+        bad = false;
+        smp = 0;
+        for (i = 0; i < 16; i++) {
+            smpst = X.U16(0x5A + i * 16 + 9, _LE);
+            smplm = X.U16(0x5A + i * 16 + 12, _LE);
+            smplp = X.U16(0x5A + i * 16 + 14, _LE);
+            if (smpst > smplm || smpst < 49152 || smplm < 49152) return false;
+            if (smplp < 49152 || smplp > smplm || smpst > smplp ||
+                (smplm > 49152 && smplm - smplp < 6)) {
+                bad = true;
+                if (!X.isHeuristicScan()) return false
+            }
+            if (smpst < smplm) smp++;
+        }
+        return true
+    }
+    if (X.isDeepScan() && isDMM()) {
+        bDetected = 1;
+        sVersion = "v1.x";
+        if (bad) sVersion += "/malformed";
+        sName = "Vasilii 'BACA' Pakhomov/LAVE's Digital Music Maker module (.DMM)";
+        if (X.isVerbose())
+            sOption("tempo:" + tempo + " ord:" + ord + " ptn:" + ptn + " smp:" + smp + " loop:" + loop)
+    }
+    return audioModule.finish();
+}

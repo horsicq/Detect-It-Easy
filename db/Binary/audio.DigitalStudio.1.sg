@@ -1,0 +1,67 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: UNDERGROUNDSYSTEMS_DIGITALSTUDIO
+
+meta("audio", "");
+
+function detect() {
+    if (!X.isHeuristicScan() || audioModule.isCertificate()) return false;
+    var lp, ptn, i = 0,
+        pt, tmp, ord, title = "";
+    var compiled, allsmp, smp4bit, smps, p = 0,
+        t = 0,
+        sname;
+    var sversion, soption = "";
+
+    function isDigitalStudio() {
+        //ref https://bitbucket.org/zxtune/zxtune/src/develop/src/formats/chiptune/digital/digitalstudio.cpp
+        if (X.Sz() < 111104) return false;
+        lp = X.U8(0);
+        if (lp > 63) return false;
+        ptn = 0;
+        for (i = 1; i < 100; i++) {
+            pt = X.U8(i);
+            if (pt > 0x1F) return false;
+            if (pt > ptn) ptn = pt
+        }
+        ptn++;
+        tmp = X.U8(0x64);
+        ord = X.U8(0x65);
+        if (!ord || ord > 100) return false;
+        if (lp > ord) return false;
+        title = X.readBytes(0x66, 28);
+        for (i = 0; i < 28; i++)
+            if (title[i] < 0x20 || title[i] > 0x7F) return false;
+        title = decEncoding(title, CPSpeccy);
+        compiled = !isAllZeroes(0xC8, 0x38);
+        allsmp = smp4bit = 0;
+        smps = [];
+        for (p = 0x100; p < 0x200; p += 0x10) {
+            var sst = X.U16(p),
+                stlp = X.U16(p + 2),
+                spage = X.U8(p + 4),
+                sninbank = X.U8(p + 5),
+                ssz = X.U16(p + 6);
+            for (i = 8; i < 16; i++)
+                if (X.I8(p + i) < 0x20) return false;
+            t = decAnsi(p + 8, 8, CPSpeccy, false).trim();
+            if (t != '') smps.push(t)
+        }
+
+        return true;
+    }
+    if (isDigitalStudio()) {
+        sname = "Underground Systems Digital Studio module (.DST)";
+        sversion = compiled ? 'compiled' : '';
+        if (X.isVerbose()) {
+            sOptionT(title);
+            sOptionT(smps.filter(funSampleName).join(' '), 'smp/msg:"', '"');
+            sOption('ord:' + ord + ' ptn:' + ptn + (lp ? ' loop:' + lp : '') + ' page0:' + X.U8(0x200) + ' sz:' + outSz(compiled ?
+                0x1C200 : 0x1B200))
+            soption = sOptions;
+            sOptions = ''
+        } else soption = '';
+        _setResult("~audio", sname, sversion, soption)
+    }
+    return result();
+}

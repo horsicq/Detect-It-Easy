@@ -1,0 +1,54 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: HUDSONENTSYS_HES
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(2)) return false;
+    var startsong, reqaddr, dtsz, dtaddr, t = 0,
+        a = "",
+        c = "";
+    var p = 0;
+
+    if (X.c("'HESM'00") && isWithin(X.U8(7), 0x7D, 0xFE) && X.c("FFF8", 8) &&
+        isWithin(X.I8(0xA), -8, 0x20) && isWithin(X.I8(0xB), -8, 0x20) && isWithin(X.I8(0xC), -8, 0x20) &&
+        isWithin(X.I8(0xD), -8, 0x20) && isWithin(X.I8(0xE), -8, 0x20) && X.c("'DATA'", 0x10) &&
+        [0, 0xE0].indexOf(X.U8(0x14)) >= 0 && X.c("002000000000000000", 0x17) && X.Sz() >= 0x100) {
+        audioModule.headerGroup = 2;
+        //ref https://github.com/libgme/game-music-emu/blob/master/gme/Hes_Emu.cpp
+        sName = "Hudson Entertainment System multitrack tune (.HES)";
+        bDetected = 1;
+        sVersion = "v" + X.U8(4);
+        startsong = X.U8(5);
+        reqaddr = X.U16(6);
+        dtsz = X.U32(0x14);
+        dtaddr = X.U32(0x18);
+        if (X.isVerbose()) {
+            t = a = c = "";
+            p = 0x40;
+
+            function getText() {
+                if (X.U8(p)) {
+                    var len = 0x20;
+                    if (X.U8(p + 0x1F) && !X.U8(p + 0x2F)) len = 0x30; //some are longer than t'others
+                    var s = X.readBytes(p, len),
+                        z = s.indexOf(0);
+                    if (z < 0) return '';
+                    if (charStat(s.slice(0, z), 1).indexOf('asc') < 0) return '';
+                    p += len;
+                    s = decEncoding(s, CP437, true, Chars0to1F);
+                    if (s == '<?>') return '';
+                    else return s
+                } else return ''
+            }
+            if (X.U8(p) >= 0x20) {
+                sOptionT(getText());
+                sOptionT(getText(), "by:");
+                sOptionT(getText())
+            }
+            sOption('from:' + startsong + ' sz:' + outSz(dtaddr + dtsz))
+        }
+    }
+    return audioModule.finish();
+}

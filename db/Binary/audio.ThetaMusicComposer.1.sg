@@ -1,0 +1,68 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: JASKIER_THETAMUSICCOMPOSER_TMC
+
+meta("audio", "");
+if (typeof parseAtariBinary === "undefined") includeScript("chunkparsers");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var debug = 0,
+        bin, spd0, ticks, ins, t0, p0;
+    var p = 0,
+        t = 0,
+        ptn, ord, pt, ic;
+
+    function isTMC() {
+        function rt(p, m) {
+            if (debug > 1) _l2r('tmc', p, m);
+            return false
+        }
+        //ref http://atariki.krap.pl/index.php/TMC
+        if (X.Sz() < 0x1D0 || X.U8(0x23) != 0x20) return false; //data starts from 1A0+instr.+ptns., obligatory space
+        if ((bin = parseAtariBinary())[0] < 0x1D6) return rt('!binsz'); // an Atari binary, of this size
+        if (X.U8(bin[1][0][1] + 5) != 0xFF) return rt(0, '!ptnend' + outArray(bin, 16)); // last ptn ends with FF
+        if (!isWithin(spd0 = X.U8(0x24), 1, 0x10) || !isWithin(ticks = X.U8(0x25), 1, 4)) return rt(0x25, '!spd' + spd0 + '/' +
+            ticks);
+        for (ins = t0 = 0, p0 = 0x10000, p = 0x26; p < 0x66; p++) {
+            if (!X.U8(p) && !X.U8(p + 0x40)) continue;
+            if ([0, 9].indexOf(X.U8(p) & 0xF) < 0) return rt('!susins');
+            t = (X.U8(p + 0x40) << 8) + X.U8(p) + 6 - X.U16(2);
+            if (t < 0 || t <= t0) return rt(t, '!-insptr');
+            t0 = t;
+            if (t > 0) {
+                if (!isWithin(t, 0x1A0, bin[1][0][1] + 6)) return rt(t, '!insptr');
+                else ins++;
+                if (p0 > t) p0 = t
+            }
+        }
+        if (!ins) return rt(p0, '!0inst');
+        if ([0, 9].indexOf(X.U8(0xA6) & 0xF) < 0) return rt(p0, '!0ptnptr'); //still depends on instrument record length
+        for (ptn = t0 = 0, p = 0xA6; p < 0x126; p++) {
+            t = (X.U8(p + 0x80) << 8) + X.U8(p) - X.U16(2) + 6;
+            if (p0 > t) p0 = t;
+            if (t < 0 || t <= t0) return rt(t, '!-ptnptr');
+            t0 = t;
+            if (t && !isWithin(t, 0x1A0, bin[1][0][1] + 6)) return rt(t, '!ptnptr');
+            if (t && X.U8(t) != 0xFF) ptn++
+        }
+        ord = (p0 - 0x1A6) >> 4;
+        for (p = 0x1A7, pt = -1, ic = 0; p < p0; p += 2)
+            if (!X.c("FF", p) && !X.c("7F", p))
+                if (X.U8(p) > 0x7F) ic++;
+                else if (X.U8(p) >= pt) pt = X.U8(p) + 1;
+        return true
+    }
+    if (isTMC()) {
+        sName = "Marcin 'Jaskier' Lewandowski's Theta Music Composer module (.TMC,.TM4,.TM8)";
+        sVersion = 'v1.x';
+        bDetected = 1;
+        if (ic) sVersion = sVersion.appendS('malformed!' + ic + 'ptns', '/');
+        if (X.isVerbose()) {
+            sOption(decAnsi(6, 0x1E, CPATASCII, Chars0to1FATASCII_PL)); //Polish is prevalent, so...
+            sOption('spd0:' + spd0 + ' ticks:' + ticks + ' ord:' + ord + ' ptn:' + (pt != ptn ? pt + '/' : '') + ptn + ' ins:' +
+                ins + ' sz:' + outSz(bin[0]))
+        }
+    }
+    return audioModule.finish();
+}

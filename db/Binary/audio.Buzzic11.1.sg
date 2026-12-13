@@ -1,0 +1,106 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: STEPANOV_BUZZIC11
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var susv, ins, trk, ptn, gvol, bpm, start;
+    var ord, floop, i = 0,
+        p = 0,
+        debug = 0;
+
+    function isBuzzic11() { //detection only slightly different from the above
+        if (X.Sz() < 0xB0A8) return false;
+        susv = 0;
+        ins = X.U32(0x4C00);
+        if (!ins || ins > 128) return;
+        trk = X.U32(0x908C);
+        if (!trk || trk > 64) return; // this editor has better limits on max tracks
+        ptn = X.U32(0x9084);
+        if (!ptn || ptn > 128) return;
+        gvol = X.F32(0x9094);
+        if (gvol < 0 | gvol > 1.91) return;
+        gvol = Math.round(gvol * 100) + '%';
+        bpm = X.U8(0x9098);
+        if (bpm < 10) susv++;
+        start = X.U32(0x909C);
+        ord = X.U32(0x90A0);
+        if (!ord) susv++;
+        if (ord > 127 || start > ord) return;
+        ord++;
+        floop = X.U32(0x90A4);
+        if (floop > 1) return;
+        for (i = 0; i < ins; i++) {
+            p = i * 0x98;
+            if (p + 0x97 > Math.min(X.Sz(), 0x4A00)) return;
+            var mute = X.U8(p + 0x80);
+            if (mute > 1) return;
+            var note = X.I8(p + 0x81);
+            if (!note) susv++;
+            if (note < 0 && -note > trk) return;
+            var nend = X.I8(p + 0x82);
+            if (nend < 0 && -nend > trk) return;
+            var len = X.U8(p + 0x83);
+            if (len > 127) return;
+            var vol = X.I8(p + 0x84);
+            if (vol < 0 && -vol > trk) return;
+            if (!len) susv++;
+            if (!vol) susv++;
+            var osc = X.U8(p + 0x85);
+            if (osc > 3) return;
+            if (osc < 3 && !note) susv++;
+            var dtn = X.I8(p + 0x86);
+            if (note > 0 && note + dtn <= 0) return;
+            if (dtn < -32 || dtn > 64) susv++;
+            var atk = X.U8(p + 0x87),
+                dcy = X.U8(p + 0x88),
+                sus = X.U8(p + 0x89);
+            if (dcy < atk || sus < dcy || sus > 127 || atk > 127 || sus > 127) return;
+            if (!atk && !dcy && !sus) susv++;
+            var cut = X.I8(p + 0x8A);
+            if (cut < 0 && -cut > trk) return;
+            var res = X.I8(p + 0x8C);
+            if (res < 0 && -res > trk) return;
+            var dly = X.U8(p + 0x8D),
+                rep = X.U8(p + 0x8E),
+                damp = X.U8(p + 0x8F);
+            if (dly > 127 || rep > 127 || damp > 127) return;
+            var lvwrap = X.I8(p + 0x90);
+            if (lvwrap < 0 && lvwrap > trk) return;
+            var lvhard = X.I8(p + 0x91);
+            if (lvhard < 0 && lvhard > trk) return;
+            var comprlo = X.U8(p + 0x92),
+                comprhi = X.U8(p + 0x93);
+            if ((comprlo > 127 || comprhi > 127) || (!comprhi && comprlo) ||
+                (comprhi && comprhi <= comprlo)) return;
+            var pan = X.I8(p + 0x94);
+            if (pan > 118) return; // funny—looks like an input filter typo, ah well
+            var fltfreq = X.I8(p + 0x95),
+                fltres = X.I8(p + 0x97); //frqmod @ +0x96
+            if ((fltfreq < 0 && -fltfreq > trk) || (fltres < 0 && -fltres > trk)) return;
+        }
+        if (susv > ins * 3) {
+            if (debug > 0) _logIt("too suspicious");
+            return
+        }
+        for (i = 0x4C04; i < 0x5084; i++)
+            if (X.U8(i) > 127) return; // testing patterns
+        for (i = 0x5084; i < 0x7084; i++) //testing tracks... orderlists? all 64 of'em
+            if (X.U8(i) > ptn) {
+                if (debug > 0) _logIt("@" + Hex(i));
+                return
+            }
+        if (!isAllZeroes(0x7084, 0x2000)) return;
+        return true
+    }
+    if (X.isDeepScan() && isBuzzic11()) {
+        sName = "Andrey Stepanov's Buzzic module (.BUZ)";
+        sVersion = 'v1.1';
+        bDetected = 1;
+        sOption('trk:' + trk + ' ord:' + ord + (start ? ' (from ' + start + ')' : '') + ' ptn:' + ptn + ' ins:' + ins +
+            ' bpm:' + bpm + ' gvol:' + gvol + ' sz:45224')
+    }
+    return audioModule.finish();
+}

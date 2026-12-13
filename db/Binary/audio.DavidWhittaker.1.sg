@@ -1,0 +1,216 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: DAVIDWHITTAKER_DW
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible()) return false;
+    var sz = -1,
+        x = 0,
+        ch, smp, sqwfsmp, i = 0,
+        sofs;
+    var sinit, ssmpsinit, smpdp, chvolp, sstp, is32bp, old;
+    var smpip, p = 0,
+        ssz, bad, splay, endlym, minpp;
+    var sngspd, dlyspd, t = 0;
+
+    function isDavidWhittaker() {
+        // from https://github.com/neumatho/NostalgicPlayer/blob/main/Source/Agents/Players/DavidWhittaker/DavidWhittakerWorker.cs
+        // <space>sfx.dw not detected, -sfx.dw may be detected sometimes
+        if (X.Sz() < 2048) return;
+        const sl = Math.min(X.Sz(), 0x4000); //search buffer length
+        //and now for the NP routine ExtractInfoFromInitFunction
+        sz = x = ch = smp = sqwfsmp = i = 0;
+        for (; i < sl; i += 2)
+            if (X.U16(i, _BE) == 0x47FA && (X.U8(i + 2) & 0xF0) == 0xF0) break;
+        if (i >= sl - 6) return;
+        sofs = i + 2 + X.I16(i + 2, _BE);
+        for (; i < sl && i < X.Sz(); i += 2)
+            if (X.U16(i, _BE) == 0x6100) break;
+        if (i >= sl - 6) return;
+        sinit = i;
+        ssmpsinit = i;
+        //_log("ssmpsinit:"+Hex(ssmpsinit))
+        if (X.U16(i + 4, _BE) == 0x6100) ssmpsinit = i + 6 + X.I16(i + 6, _BE);
+        for (i = ssmpsinit; i < sl; i += 2)
+            if (X.U16(i, _BE) == 0x4A2B) break;
+        if (i >= sl - 36) return;
+        if (X.U8(i + 4) != 0x66) {
+            for (i = sinit; i < sl; i += 2)
+                if (X.U16(i, _BE) == 0x41EB) break;
+            if (i >= sl - 36) return;
+            smpdp = sofs + X.I16(i + 2, _BE);
+            i += 4;
+            if (X.U8(i + 4) != 0x72) return;
+            smp = X.U8(i + 5) + 1;
+            for (; i < sl - 4; i += 2)
+                if (X.c("41EB....E34F", i)) break;
+            if (i >= sl - 4) return false;
+            chvolp = sofs + X.I16(i + 2, _BE);
+            //_log("@"+Hex(i)+" smpdatap:"+Hex(smpdp))
+            //extract subsong info:
+            for (i = sinit; i < sl; i += 2)
+                if (X.c("41EB....17", i)) break;
+            if (i >= sl - 4) return;
+            sstp = sofs + X.I16(i + 2, _BE);
+            is32bp = true;
+            old = true;
+        } else {
+            old = false;
+            if (!X.U8(i + 5)) i += 2;
+            if (X.U16(i + 6, _BE) != 0x41FA) return;
+            smpdp = X.I16(i + 8, _BE) + i + 8;
+            i += 10;
+            if (X.c("2748....D0FC", i)) {
+                smpdp += X.U16(i + 6, _BE);
+                i += 12;
+                if (X.U16(i, _BE) != 0xD0FC) return;
+                smpdp += X.U16(i + 2, _BE);
+                i += 4
+            }
+            //_log("@"+Hex(i)+" smpdatap:"+Hex(smpdp))
+            if (!X.c("4BFA....72", i)) return false;
+            smpip = X.I16(i + 2, _BE) + i + 2;
+            smp = X.U8(i + 5) + 1;
+            for (i = sinit; i < sl - 4; i += 2)
+                if (X.U16(i, _BE) == 0x41FA && X.U8(i + 4) != 0x4B) break;
+            if (i >= sl - 4) return;
+            if (X.U16(i + 4, _BE) != 0x1230 && X.U16(i + 4, _BE) != 0x3770) return;
+            sstp = i + 2 + X.I16(i + 2, _BE);
+            i += 4;
+            for (; i < sl - 8; i += 2)
+                if (X.U16(i, _BE) == 0x41FA && X.U8(i + 4) != 0x23) break;
+            if (i >= sl - 8) return;
+            if (X.U16(i + 4, _BE) == 0x2070) is32bp = true;
+            else if (X.U16(i + 4, _BE) == 0x3070) is32bp = false;
+            else return;
+        }
+        //_log("sstp:"+Hex(sstp))
+        //load sample info, get size:
+        p = smpdp;
+        for (i = 0; i < smp; i++) {
+            ssz = X.U32(p, _BE);
+            p += 6;
+            //_log("smpd["+i+"] @"+Hex(p-6)+" sz:"+outSz(ssz));
+            if (p + ssz > X.Sz()) {
+                bad = bad.addIfNone("!short");
+                return true
+            }
+            p += ssz;
+            sz = p;
+        }
+        for (i = 0; i < sl; i += 2)
+            if (X.U16(i, _BE) == 0x47FA) {
+                if (i >= sl - 10) return;
+                if (X.c("4A2B....67", i + 4)) {
+                    if ([0x33FC, 0x177C, 0x08B9].includes(X.U16(i + 10, _BE))) continue;
+                    break
+                }
+            }
+        splay = i;
+        //_log("splay:"+Hex(i))
+        ch = 0;
+        for (i = splay; i < splay + 200; i += 2)
+            if (X.U8(i) == 0x7E) {
+                ch = X.U8(i + 1);
+                if (!ch) {
+                    for (; i < splay + 500; i += 2)
+                        if ([0xBE7C, 0xBE3C].includes(X.U16(i, _BE))) {
+                            ch = X.U8(i + 3);
+                            break
+                        }
+                } else ch++;
+                break
+            }
+        if (!ch) return;
+        //_log("ch:"+ch)
+        //square waveforms?
+        for (i = splay; i < splay + 100; i += 2)
+            if (X.c("207A.... 303A", i)) {
+                sqwfsmp = (X.I16(i + 2, _BE) + i + 2 - smpip) / 12;
+                if (![0x31BC, 0x11BC].includes(X.U16(i + 14, _BE))) return;
+                if ((X.U8(i + 20) & 0xF0) != 0x50 || X.U8(i + 21) != 0x6B) return;
+                if (X.U16(i + 24, _BE) != 0x0C6B) return false;
+                if (![0x31BC, 0x11BC].includes(X.U16(i + 38, _BE))) return;
+                if (X.U16(i + 48, _BE) != 0x0C6B) return;
+            }
+        //find diff.player parts, just the sanity checks
+        if (old) {
+            for (i = splay; i < sl; i += 2)
+                if (X.U16(i, _BE) == 0x7000) break;
+            if (X.U8(i + 2) != 0x10) return;
+            var rdtrkcmdp = i
+        } else {
+            for (i = splay; i < sl; i += 2)
+                if (X.U16(i, _BE) == 0x5368) break;
+            if (i >= sl - 16 || X.U8(i + 4) != 0x67) return;
+            var rdtrkcmdp = X.U8(i + 5) + i + 6;
+            if (X.U8(i + 12) != 0x66) return;
+            for (i = rdtrkcmdp; i < sl; i += 2)
+                if (X.c("45FA.... 322D", i)) break;
+            if (i >= sl - 6) return;
+            i = X.U16(i + 2, _BE) + i + 2;
+            if (i >= sl - 72 * 2) return;
+            if (![0x1000, 0x2000].includes(X.U16(i, _BE))) return;
+        }
+        //checks for transposes:
+        for (i = rdtrkcmdp; i < sl; i += 2)
+            if (X.U16(i, _BE) == 0x6B00) break;
+        if (i >= sl - 6) return;
+        var endlyc = endlym = false; //:667
+        for (i = splay; i < splay + 100; i += 2)
+            if (X.U16(i, _BE) == 0x103A) {
+                endlyc = true;
+                if (X.U16(i + 6, _BE) == 0xC0FC) endlym = true;
+                break
+            }
+        //_log("@"+Hex(i)+" dlyc?"+endlyc+" dlym?"+endlym)
+        x = 0;
+        p = sstp;
+        minpp = 0xFFFFFFFF; //:966
+        sngspd = dlyspd = 0;
+        bad = "";
+        while (p + 8 < minpp) {
+            if (endlyc) {
+                sngspd = X.U8(p++);
+                dlyspd = X.U8(p++)
+            } else {
+                sngspd = X.U16(p, _BE);
+                p += 2;
+                dlyspd = 0
+            }
+            if (sngspd > 0xFF) break;
+            for (i = 0; i < ch; i++) {
+                if (is32bp) {
+                    t = X.U32(p, _BE);
+                    p += 4
+                } else {
+                    t = X.U16(p, _BE);
+                    p += 2
+                }
+                if (minpp > sofs + t) minpp = sofs + t;
+                //_log(x+" ordp:"+Hex(t))
+            }
+            if (p > X.Sz()) {
+                bad = bad.addIfNone("!short");
+                break
+            }
+            x++
+        }
+        return true
+    }
+    if (X.isDeepScan() && isDavidWhittaker()) {
+        sName = "David Whittaker's module (.DW)";
+        if (old) sVersion = "old";
+        else sVersion = "new";
+        bDetected = 1;
+        if (bad != "") sVersion += "/malformed" + bad;
+        if (X.isVerbose()) {
+            if (x > 1) sOption(x, "×");
+            sOption("ch:" + ch + " smp:" + smp + (sqwfsmp ? " sqwf.smp:" + sqwfsmp : "") +
+                " spd:" + sngspd + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}

@@ -1,0 +1,83 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: FARBRAUSCH_V2SYNTHESIZER
+
+meta("audio", "");
+
+function detect() {
+    if (!X.isHeuristicScan() || !audioModule.eligible()) return false;
+    var notes, chs, timediv, maxtime, gdnum, p = 0,
+        pbs;
+    var ccs, ch, notenum, pcnum, pbnum, cn, ccnum;
+    var size, spsize, i = 0,
+        q, t = 0,
+        sz = -1;
+
+    function isV2M() {
+        //ref https://github.com/farbrausch/fr_public/blob/master/v2/v2mplayer.cpp ::InitBase
+        //with kind commentary from Tammo "kb" Hinrichs
+        notes = chs = 0;
+        if (X.Sz() < 480) return false;
+        timediv = X.U32(0, _LE);
+        if (!timediv || [0x60, 0x80, 480].indexOf(timediv) < 0) return false; //empirical
+        maxtime = X.U32(4);
+        if (!maxtime) return false;
+        gdnum = X.U32(8);
+        if (!gdnum) return false;
+        p = 12 + 10 * gdnum;
+        var pcs = pbs = ccs = 0;
+        for (ch = 0; ch < 16; ch++) {
+            notenum = X.U32(p);
+            p += 4;
+            notes += notenum;
+            if (notenum > 1000000) return false; // nobody'll write a million-note synth epic, will they @_@
+            if (notenum) {
+                chs++;
+                p += 5 * notenum;
+                if (p > X.Sz()) return false;
+                pcnum = X.U32(p);
+                pcs += pcnum;
+                p += 4 + 4 * pcnum; //pgm change events
+                pbnum = X.U32(p);
+                pbs += pbnum;
+                p += 4 + 5 * pbnum; //pitch bends
+                for (cn = 0; cn < 7; cn++) {
+                    ccnum = X.U32(p);
+                    ccs += ccnum;
+                    p += 4 + 4 * ccnum; //control changes
+                }
+            }
+            if (p > X.Sz()) return false;
+        }
+        if (!notes || ccs > notes * 50 || pbs > notes * 3 || pcs > notes * 3 || maxtime < notes) { //*50 & 3 are arbitrary
+            //_l2r('V2M',p,'notes:'+notes+' pcs:'+pcs+' pbs:'+pbs+' ccs:'+ccs)
+            return false
+        }
+        size = X.U32(p);
+        if (size > 0x4000) return false; //globals
+        p += 4 + size;
+        if (p > X.Sz()) return false;
+        size = X.U32(p);
+        if (size > 0x100000) return false; //patchmap
+        p += 4 + size;
+        if (p > X.Sz()) return false;
+        //_l2r('V2M',p,'speech -> '+Hex(p+4+X.U32(p)))
+        spsize = X.U32(p);
+        p += 4;
+        if (spsize < 0x2000) {
+            for (i = p + 4, q = X.U32(p) * 4, t = Math.min(X.Sz, p + 4 + q); i < t; i += 4)
+                if (!isWithin(X.U32(i), q, p - 4 + spsize)) return false;
+            p += spsize //speech size -- except tons of files are shorter than that, so we'll read the pointers!
+        }
+        sz = p;
+        return true;
+    }
+    if (X.isDeepScan() && isV2M()) {
+        sName = "farbrausch V2 Synthesizer module (.V2M)";
+        bDetected = 1;
+        if (X.isVerbose())
+            sOptions = 'ch:' + chs + ' notes:' + notes + ' timediv:' + timediv + ' maxtime:' + maxtime +
+            (spsize ? ' syn.speech' : '') + ' sz:' + outSz(sz);
+    }
+    return audioModule.finish();
+}

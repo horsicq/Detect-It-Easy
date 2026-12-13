@@ -1,0 +1,138 @@
+// Detect It Easy: detection rule file
+// Authors: Kaens TG@kaens, hypn0 <hypn0@mail.ru>
+// Format ID: DLUSION_XTRACKER_DMF
+
+meta("audio", "");
+
+function detect() {
+    if (!audioModule.eligible(1)) return false;
+    var nV, p = 0,
+        hkhd, hksz, end, lpst, ch;
+    var ord, ptn, smp, sz = -1,
+        ptntotallen, allsmpsz, lped;
+    var u, trk, i = 0,
+        t = 0,
+        yy, yyyy, cmt;
+    var cnt;
+
+    if (X.c("'DDMF'") && X.U8(4) && X.U8(4) <= 10 &&
+        X.U16(0x3F) && X.c("'CMSG'", 0x42)) {
+        audioModule.headerGroup = 1;
+        //ref https://github.com/OpenMPT/openmpt/blob/master/soundlib/Load_dmf.cpp
+        sName = "D-Lusion X-Tracker module (.DMF)";
+        bDetected = 1;
+        nV = X.U8(4);
+        sVersion = "v" + nV;
+        p = 0x42;
+        hkhd = hksz = end = lpst = ch = ord = ptn = smp = sz = ptntotallen = allsmpsz = 0;
+        lped = 0xFFFF;
+        while (hkhd != "ENDE" && p < X.Sz()) {
+            hkhd = X.SA(p, 4);
+            hksz = X.U32(p + 4);
+            p += 8;
+            //_log("@"+Hex(p-4)+" "+hkhd+" ["+Hex(p)+" -> "+Hex(p+hksz)+"]");
+            switch (hkhd) {
+                case "SEQU":
+                    ord = 0;
+                    if (nV == 3) p += 2;
+                    else if (nV == 4) p += 4;
+                    u = p;
+                    if (nV >= 3) {
+                        lpst = X.U16(u);
+                        u += 2
+                    }
+                    if (nV >= 4) {
+                        lpst = X.U16(u);
+                        u += 2
+                    }
+                    if (nV === 4 & !lped) lped = 0xFFFF;
+                    ord = (p + hksz - u) >> 1;
+                    break;
+                case "PATT":
+                    var ptnhdsz = nV < 3 ? 9 : 8;
+                    u = p;
+                    ptn = X.U16(u);
+                    trk = X.U8(u + 2);
+                    u += 3;
+                    ch = trk;
+                    if (ch < 1) ch = 1;
+                    if (ch > 32) ch = 32;
+                    for (i = 0; i < ptn; i++) {
+                        u += ptnhdsz - 4;
+                        var ptnlen = X.U32(u);
+                        ptntotallen += ptnlen;
+                        u += ptnlen;
+                    }
+                    break;
+                case "SMPI":
+                    u = p;
+                    smp = X.U8(u++);
+                    for (i = 0; i < smp; i++) {
+                        var snamelen = nV < 2 ? 30 : X.U8(u++);
+                        var sname = X.SC(u, snamelen, 'CP437').trim();
+                        u += snamelen;
+                        var ssz = X.U32(u);
+                        allsmpsz += ssz;
+                        //_log("slen @"+Hex(u)+" = "+Hex(slen));
+                        u += 4 + 4 + 4 + 2;
+                        var svol = X.U8(u++),
+                            sf = X.U8(u++);
+                        //_log("smp["+i+"] "+sname+" length:"+Hex(slen)+" total:"+Hex(smptotallen)+(svol?"":" ignored"));
+                        if (nV >= 8) {
+                            var libname = X.SC(u, 8, 'CP437');
+                            u += 8
+                        }
+                        u += nV > 1 ? 6 : 2;
+                    }
+                    break;
+                case "SMPD":
+                    if (!X.c("'ENDE'", p + hksz)) {
+                        // Simply search for it. It's unique enough.
+                        // The multiplier of 3 is chosen for stereo + white noise "compression"
+                        t = X.fSig(p, Math.min(X.Sz() - p, allsmpsz * 3), "'ENDE'");
+                        if (t < 0) {
+                            sVersion += "/malformed!noeof";
+                            hkhd = "ENDE";
+                            break
+                        } else {
+                            hksz = t - p;
+                            //_log("SMPD length should be "+Hex(hksz));
+                        }
+                    }
+                    break;
+                case "ENDE":
+                    p -= 4 + hksz;
+                    break;
+            }
+            sz = p;
+            p += hksz;
+        }
+        if (hkhd != "ENDE") sVersion += "/malformed!short";
+        else sz = p;
+        if (X.isVerbose()) {
+            sOptionT(X.SC(0xD, 30, 'CP437'));
+            sOptionT(X.SC(0x2B, 20, 'CP437'), "by: ");
+            yy = X.U8(0x41);
+            if (yy < 80) yyyy = "20";
+            else yyyy = "19";
+            yyyy += yy.padStart(2, '0');
+            sOptionT(yyyy + "-" + X.U8(0x40).padStart(2, '0') +
+                "-" + X.U8(0x3F).padStart(2, '0'), "on: ");
+            sOptionT(X.SA(5, 8), "in: ");
+            cmt = "";
+            cnt = X.U32(0x46) - 1;
+            var linelen = 40,
+                readpos = 0x4B;
+            while (cnt) {
+                var readlen = Math.min(cnt, linelen, 0x200);
+                var curline = X.SC(readpos, readlen, 'CP437');
+                if (curline != "") cmt = cmt.appendS(curline, '\n');
+                cnt -= readlen;
+                readpos += readlen;
+            }
+            sOption(addEllipsis(cmt, 0x100, 0x80));
+            sOption("ch:" + ch + "+1 ord:" + ord + " ptn:" + ptn + " smp:" + smp + " sz:" + outSz(sz))
+        }
+    }
+    return audioModule.finish();
+}
