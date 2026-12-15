@@ -1,46 +1,22 @@
 // Detect It Easy: detection rule file
-// Ported from Nauz File Detector (SpecAbstract nfd_elf.cpp:914-949; nfd_binary.cpp:2130-2148; Formats xelf.cpp:4453-4495)
+// Author: horsicq <horsicq@gmail.com>
+// Reference (SpecAbstract nfd_elf.cpp:914-949; nfd_binary.cpp:2130-2148; Formats xelf.cpp:4453-4495)
 
 meta("debug data", "NFD");
 
 function detect() {
-    var bBE = APKiD_isBigEndian(),
-        b64 = APKiD_isElf64(),
+    var b64 = APKiD_isElf64(),
         nSection = ELF.getSectionNumber(".symtab");
 
-    // Symbol Table: XELF::getNumberOfSymbols starts at sizeof(ElfXX_Sym) (24/16, as NFD does) and counts
-    // the entries after the first while st_info != 0 and st_other == 0.
+    // ELF symbol entries have fixed sizes. Count complete entries in the
+    // declared section, including the required null entry and STT_NOTYPE.
     if (nSection != -1) {
-        var nOffset = ELF.getSectionFileOffset(nSection);
-
-        if (nOffset > 0) {
-            var nEntrySize = b64 ? 24 : 16,
-                nInfo = b64 ? 4 : 12,
-                nCount = nEntrySize,
-                nFileSize = ELF.getSize(),
-                nPos = nOffset + nEntrySize,
-                bStop = false;
-
-            while (!bStop && (nPos + nEntrySize <= nFileSize)) {
-                var nChunk = Math.min(0x8000, Math.floor((nFileSize - nPos) / nEntrySize) * nEntrySize),
-                    aBytes = ELF.readBytes(nPos, nChunk);
-
-                for (var i = 0; i + nEntrySize <= aBytes.length; i += nEntrySize) {
-                    if ((aBytes[i + nInfo] == 0) || (aBytes[i + nInfo + 1] != 0)) {
-                        bStop = true;
-                        break;
-                    }
-
-                    nCount++;
-                }
-
-                nPos += nChunk;
-
-                if (nChunk == 0) {
-                    break;
-                }
-            }
-
+        var nOffset = ELF.getSectionFileOffset(nSection),
+            nSectionSize = ELF.getSectionFileSize(nSection),
+            nFileSize = ELF.getSize(),
+            nEntrySize = b64 ? 24 : 16;
+        if (nOffset > 0 && nOffset <= nFileSize && nSectionSize >= 0) {
+            var nCount = Math.floor(Math.min(nSectionSize, nFileSize - nOffset) / nEntrySize);
             _setResult("debug data", "Symbol Table", "", ELF.getSectionName(nSection) + ", " + nCount + " symbols");
         }
     }

@@ -1,5 +1,6 @@
 // Detect It Easy: detection rule file
-// Ported from Nauz File Detector (SpecAbstract nfd_mach.cpp:70-366, NFD_MACH::handle_Tools; tables from
+// Author: horsicq <horsicq@gmail.com>
+// Reference (SpecAbstract nfd_mach.cpp:70-366, NFD_MACH::handle_Tools; tables from
 // Formats/exec/xmach.cpp: _TABLE_XCODE_VERSIONS, _TABLE_XCODE_TOOLCHAINS_5, _TABLE_FOUNDATION_VERSIONS,
 // _TABLE_IOS_FOUNDATION_VERSIONS)
 // Results: sign tool codesign (LC_CODE_SIGNATURE), library Foundation, tool macOS/iOS/tvOS/watchOS SDK or
@@ -433,21 +434,19 @@ function detect() {
         var nCommand = readU32(nOffset, bBE),
             nCommandSize = readU32(nOffset + 4, bBE);
 
-        if (nCommand == 0x1D) {
+        // Never interpret bytes outside this declared load command.
+        if (nCommandSize < 8 || nCommandSize > nEnd - nOffset) break;
+        if (nCommand == 0x1D && nCommandSize >= 16) {
             bCodeSignature = true;
-        } else if (nCommand == 0x32) {
+        } else if (nCommand == 0x32 && nCommandSize >= 24) {
             if (nBuildVersionOffset == -1) nBuildVersionOffset = nOffset;
-        } else if (nCommand == 0x25 || nCommand == 0x24 || nCommand == 0x2F || nCommand == 0x30) {
+        } else if ((nCommand == 0x25 || nCommand == 0x24 || nCommand == 0x2F || nCommand == 0x30) && nCommandSize >= 16) {
             if (nVersionMinOffset == -1) {
                 nVersionMinOffset = nOffset;
                 nVersionMinCommand = nCommand;
             }
-        } else if (nCommand == 0x1 || nCommand == 0x19) {
+        } else if ((nCommand == 0x1 || nCommand == 0x19) && nCommandSize >= 24) {
             if (MACH.getString(nOffset + 8, 16) == "__OBJC") bObjCSegment = true;
-        }
-
-        if (nCommandSize < 8) {
-            break;
         }
 
         nOffset += nCommandSize;
@@ -512,7 +511,7 @@ function detect() {
         }
 
         if (nCmdSize > 24) {
-            nTools = Math.min(nTools, 64);
+            nTools = Math.min(nTools, 64, Math.floor((nCmdSize - 24) / 8));
 
             for (var j = 0; j < nTools; j++) {
                 listTools.push([readU32(nBuildVersionOffset + 24 + j * 8, bBE), readU32(nBuildVersionOffset + 28 + j * 8, bBE)]);

@@ -1,5 +1,6 @@
 // Detect It Easy: detection rule file
-// Ported from Nauz File Detector (SpecAbstract modules/nfd_containers.cpp:git)
+// Author: horsicq <horsicq@gmail.com>
+// Reference (SpecAbstract modules/nfd_containers.cpp:git)
 
 meta("format", "Git loose object");
 
@@ -19,6 +20,21 @@ function detect() {
     var nStreamEnd = nSize - 4;
     var aOut = [];
     var nMaxOut = 65536;
+
+    // Before inflating the rest, reject prefixes no Git loose object can have.
+    // Keep checking across block boundaries, until one whole prefix is present.
+    var aKinds = ["blob ", "tree ", "commit ", "tag "];
+    var nPossibleKinds = 15, bKindComplete = false;
+    function acceptPrefixByte(value) {
+        var pos = aOut.length;
+        for (var k = 0; k < aKinds.length; k++) {
+            var bit = 1 << k;
+            if (!(nPossibleKinds & bit)) continue;
+            if (value !== aKinds[k].charCodeAt(pos)) nPossibleKinds &= ~bit;
+            else if (pos + 1 === aKinds[k].length) bKindComplete = true;
+        }
+        return nPossibleKinds !== 0;
+    }
 
     function needBits(n) {
         while (nBitCnt < n) {
@@ -125,7 +141,11 @@ function detect() {
             nBytePos += 4;
             if (((nLen ^ nNlen) & 0xFFFF) !== 0xFFFF) return result();
             if (nBytePos + nLen > nStreamEnd || aOut.length + nLen > nMaxOut) return result();
-            for (i = 0; i < nLen; i++) aOut.push(Binary.read_uint8(nBytePos++));
+            for (i = 0; i < nLen; i++) {
+                var storedByte = Binary.read_uint8(nBytePos++);
+                if (!bKindComplete && !acceptPrefixByte(storedByte)) return result();
+                aOut.push(storedByte);
+            }
         } else {
             var oLitTree, oDistTree;
             if (nType === 1) {
@@ -188,6 +208,7 @@ function detect() {
                 if (lsym < 0) return result();
                 if (lsym < 256) {
                     if (aOut.length >= nMaxOut) return result();
+                    if (!bKindComplete && !acceptPrefixByte(lsym)) return result();
                     aOut.push(lsym);
                 } else if (lsym === 256) {
                     break;
@@ -206,7 +227,9 @@ function detect() {
 
                     if (dist <= 0 || dist > aOut.length || aOut.length + matchLen > nMaxOut) return result();
                     for (i = 0; i < matchLen; i++) {
-                        aOut.push(aOut[aOut.length - dist]);
+                        var matchByte = aOut[aOut.length - dist];
+                        if (!bKindComplete && !acceptPrefixByte(matchByte)) return result();
+                        aOut.push(matchByte);
                     }
                 }
             }
