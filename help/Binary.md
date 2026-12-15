@@ -989,3 +989,6 @@ For convenience, shorter method names are available:
 
 
 **`QString getXmlFields(QString namespaceUri, QString parentPath, QString fields)`** reads selected direct child text fields from the whole XML file and returns a JSON object string. `parentPath` contains slash-separated local element names and `fields` is a comma-separated list. All path elements and selected fields must use the supplied namespace URI. It returns an empty string on malformed or unsupported input. Input is limited to 4 MiB and DTDs are rejected.
+
+
+**`QString getFamiStudioFields()`** returns a JSON object with the project name (`title`), author and copyright from a supported FamiStudio project, or an empty string on unsupported or malformed input. Compressed and expanded data are limited to 4 MiB. The name describes the project, which can contain several songs.
