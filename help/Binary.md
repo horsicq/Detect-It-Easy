@@ -986,3 +986,6 @@ For convenience, shorter method names are available:
 - `X.fStr(a, b, c)` = `File.findString(a, b, c)`
 - `X.c(a, b)` = `File.compare(a, b)`
 - `X.BA(a, b, c)` = `File.readBytes(a, b, c)`
+
+
+**`QString getXmlFields(QString namespaceUri, QString parentPath, QString fields)`** reads selected direct child text fields from the whole XML file and returns a JSON object string. `parentPath` contains slash-separated local element names and `fields` is a comma-separated list. All path elements and selected fields must use the supplied namespace URI. It returns an empty string on malformed or unsupported input. Input is limited to 4 MiB and DTDs are rejected.
