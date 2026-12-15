@@ -66,53 +66,42 @@ function detect() {
                     ptags = X.U32(0x10);
                     if (ptags > 6 && X.c("'[S98]'", ptags)) {
                         ptags += 5;
-                        bUTF8 = X.c("EFBBBF", ptags); //if BOM's there
-                        if (bUTF8) tags = X.SC(ptags, 0x200, 'UTF8');
-                        else tags = X.SC(ptags, 0x200, 'Shift_JIS');
-                        tagl = tags.split('\x0A');
+                        bUTF8 = X.c("EFBBBF", ptags);
+                        var textStart = ptags + (bUTF8 ? 3 : 0);
+                        var tagBytes = Math.min(X.Sz() - textStart, 4096);
+                        tags = X.SC(textStart, tagBytes, bUTF8 ? 'UTF8' : 'Shift_JIS');
+                        if (tagBytes < X.Sz() - textStart) {
+                            var lastLine = tags.lastIndexOf('\n');
+                            tags = lastLine >= 0 ? tags.slice(0, lastLine + 1) : '';
+                        }
+                        var genre = '', copyright = '', ripper = '';
+                        tagl = tags.split('\n');
                         for (i = 0; i < tagl.length; i++) {
-                            tag = tagl[i].split("=");
-                            switch (tag[0]) {
-                                case 'title':
-                                case 'ｔｉｔｌｅ':
-                                    ti = tag[1];
-                                    break;
-                                case 'game':
-                                case 'ｇａｍｅ':
-                                    g = tag[1];
-                                    break;
-                                case 'system':
-                                case 'ｓｙｓｔｅｍ':
-                                    s = tag[1];
-                                    break;
-                                case 'artist':
-                                case 'ａｒｔｉｓｔ':
-                                    a = tag[1];
-                                    break;
-                                case 'year':
-                                case 'ｙｅａｒ':
-                                    y = tag[1];
-                                    break;
-                                case 'copyright':
-                                case 'ｃｏｐｙｒｉｇｈｔ':
-                                    if (a == "") a = tag[1];
-                                    break;
-                                case 's98by':
-                                case 'ｓ９８ｂｙ':
-                                    if (a == "") a = tag[1];
-                                    break;
-                                case 'comment':
-                                case 'ｃｏｍｍｅｎｔ':
-                                    c = tag[1];
-                                    break;
+                            var equals = tagl[i].indexOf('=');
+                            if (equals < 0) continue;
+                            var key = tagl[i].slice(0, equals).trim().toLowerCase();
+                            var value = tagl[i].slice(equals + 1).trim();
+                            switch (key) {
+                                case 'title': case 'ｔｉｔｌｅ': ti = value; break;
+                                case 'game': case 'ｇａｍｅ': g = value; break;
+                                case 'system': case 'ｓｙｓｔｅｍ': s = value; break;
+                                case 'artist': case 'ａｒｔｉｓｔ': a = value; break;
+                                case 'year': case 'ｙｅａｒ': y = value; break;
+                                case 'genre': case 'ｇｅｎｒｅ': genre = value; break;
+                                case 'copyright': case 'ｃｏｐｙｒｉｇｈｔ': copyright = value; break;
+                                case 's98by': case 'ｓ９８ｂｙ': ripper = value; break;
+                                case 'comment': case 'ｃｏｍｍｅｎｔ': c = value; break;
                             }
                         }
-                        sOption(ti);
-                        sOption(a, 'by: ');
-                        sOption(y, y.length < 4 ? "y'" : 'y');
-                        sOption(g, 'for: ');
-                        sOption(s, 'on: ');
-                        sOption(c);
+                        sOptionT(ti, 'title: ');
+                        sOptionT(a, 'by: ');
+                        sOptionT(y, 'year: ');
+                        sOptionT(g, 'game: ');
+                        sOptionT(s, 'system: ');
+                        sOptionT(genre, 'genre: ');
+                        sOptionT(copyright, 'copyright: ');
+                        sOptionT(ripper, 'ripper: ');
+                        sOptionT(c, 'comment: ');
                         if (ptags > 6 && X.c("'[S98]'", ptags - 5) && (t = X.fSig(ptags, 0x300, "00")) > -1)
                             sOption(outSz(t + 1), 'sz:')
                         break

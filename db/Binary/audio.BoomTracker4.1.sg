@@ -4,6 +4,104 @@
 
 meta("audio", "");
 
+// Decode the bounded YsComp LZW/RLE stream used in packed CFF files.
+// Format reference: https://github.com/adplug/adplug/blob/master/src/cff.cpp
+function unpackCff(size) {
+    var pos = 0x30, end = 0x20 + size, bits = 0, bitCount = 0, padding = 0;
+    var width = 9, dict = [], heapUsed = 0, out = [], previous = null;
+    if (size < 16 || end > X.Sz()) return null;
+    function code(n) {
+        while (bitCount < n) {
+            // Historic encoders can omit trailing zero bits; AdPlug permits
+            // eight virtual zero bytes, never bytes outside the declared span.
+            if (pos >= end) { if (++padding > 8) return -1; }
+            else bits += X.U8(pos++) * Math.pow(2, bitCount);
+            bitCount += 8;
+        }
+        var scale = Math.pow(2, n), result = bits % scale;
+        bits = Math.floor(bits / scale);
+        bitCount -= n;
+        return result;
+    }
+    function literal(c) { return [(c - 4) & 255]; }
+    function append(bytes) {
+        if (bytes.length > 65536 - out.length) return false;
+        for (var i = 0; i < bytes.length; i++) out.push(bytes[i]);
+        return true;
+    }
+    function startString() {
+        var c = code(width);
+        if (c < 0 || c >= 260 + dict.length) return false;
+        previous = c < 260 ? literal(c) : dict[c - 260].slice(0);
+        return append(previous);
+    }
+    function startBlock() {
+        width = 9; bits = 0; bitCount = 0; dict = []; heapUsed = 0;
+        return startString();
+    }
+    if (!startBlock()) return null;
+    // Input is finite. Each pass reads at least one bit or finishes.
+    while (true) {
+        var c = code(width);
+        if (c < 0) return null;
+        if (c === 0) break;
+        if (c === 1) { if (!startBlock()) return null; continue; }
+        if (c === 2) { if (++width > 16) return null; continue; }
+        if (c === 3) {
+            var repeatBits = code(2), countBits = code(2);
+            if (repeatBits < 0 || countBits < 0) return null;
+            var repeat = repeatBits + 1, count = code(4 * Math.pow(2, countBits));
+            if (count < 0 || repeat > out.length || count > Math.floor((65536 - out.length) / repeat)) return null;
+            for (var r = 0; r < count; r++)
+                for (var j = 0; j < repeat; j++) out.push(out[out.length - repeat]);
+            if (!startString()) return null;
+            continue;
+        }
+        var next = 260 + dict.length, current;
+        if (c > next) return null;
+        if (c === next) {
+            // The special LZW code is valid only if its new entry fits.
+            if (!previous.length || previous.length + 1 >= 240 ||
+                heapUsed + previous.length + 2 > 65536) return null;
+            current = previous.concat([previous[0]]);
+        } else current = c < 260 ? literal(c) : dict[c - 260].slice(0);
+        if (!current.length || previous.length >= 255) return null;
+        var entry = previous.concat([current[0]]);
+        if (entry.length < 240 && heapUsed + entry.length + 1 <= 65536) {
+            dict.push(entry); heapUsed += entry.length + 1;
+        }
+        if (!append(current)) return null;
+        previous = current;
+    }
+    if (out.length < 0x669 + 64 * 9 * 3) return null;
+    var patterns = out[0x5e0];
+    if (patterns < 1 || patterns > 36 || 0x669 + patterns * 64 * 9 * 3 > out.length) return null;
+    var marker = 'CUD-FM-File - SEND A POSTCARD -';
+    for (var i = 0; i < marker.length; i++)
+        if (out[0x5e1 + i] !== marker.charCodeAt(i)) return null;
+    return out;
+}
+
+// CFF strings use the DOS code page. Stop at NUL like the file reader.
+function cffText(data, offset, length) {
+    var high = [199,252,233,226,228,224,229,231,234,235,232,239,238,236,196,197,201,230,198,244,246,242,251,249,255,214,220,162,163,165,8359,402,225,237,243,250,241,209,170,186,191,8976,172,189,188,161,171,187,9617,9618,9619,9474,9508,9569,9570,9558,9557,9571,9553,9559,9565,9564,9563,9488,9492,9524,9516,9500,9472,9532,9566,9567,9562,9556,9577,9574,9568,9552,9580,9575,9576,9572,9573,9561,9560,9554,9555,9579,9578,9496,9484,9608,9604,9612,9616,9600,945,223,915,960,931,963,181,964,934,920,937,948,8734,966,949,8745,8801,177,8805,8804,8992,8993,247,8776,176,8729,183,8730,8319,178,9632,160], text = '';
+    // xxfclib's script strings are byte-oriented for U+0080..U+00FF;
+    // Qt's strings are Unicode. Emit UTF-8 bytes only on that engine.
+    var byteStrings = String.fromCharCode(0x2500).length === 3;
+    var start = 0, end = 0;
+    while (end < length && data[offset + end]) end++;
+    while (start < end && (data[offset + start] === 32 || (data[offset + start] >= 9 && data[offset + start] <= 13))) start++;
+    while (end > start && (data[offset + end - 1] === 32 || (data[offset + end - 1] >= 9 && data[offset + end - 1] <= 13))) end--;
+    for (var i = start; i < end; i++) {
+        var c = data[offset + i];
+        var u = c < 128 ? c : high[c - 128];
+        if (byteStrings && u >= 128 && u < 256)
+            text += String.fromCharCode(0xc0 | (u >> 6), 0x80 | (u & 63));
+        else text += String.fromCharCode(u);
+    }
+    return text;
+}
+
 function detect() {
     if (!audioModule.eligible(1)) return false;
 
@@ -15,7 +113,33 @@ function detect() {
         sVersion = 'v' + X.U8(0x10);
         bDetected = 1;
         if (X.U8(0x13)) sVersion += '/LZW-packed';
-        if (X.isVerbose()) sOption(outSz(0x20 + X.U16(0x11)), 'sz:')
+        if (X.isVerbose()) {
+            var moduleSize = X.U16(0x11);
+            sOption(outSz(0x20 + moduleSize), 'sz:');
+            if (X.U8(0x13)) {
+                var unpacked = unpackCff(moduleSize);
+                if (unpacked) {
+                    sOption(cffText(unpacked, 0x614, 20), 'title: ');
+                    sOption(cffText(unpacked, 0x600, 20), 'by: ');
+                    var packedNames = [];
+                    for (var n = 0; n < 47; n++) {
+                        var packedName = cffText(unpacked, 12 + n * 32, 20);
+                        if (packedName.length) packedNames.push(packedName);
+                    }
+                    if (packedNames.length) sOption(packedNames.join('; '), 'instruments: ');
+                }
+            }
+            if (!X.U8(0x13) && moduleSize >= 0x628 && X.Sz() >= 0x648) {
+                sOptionT(X.SC(0x634, 20, 'CP437'), 'title: ');
+                sOptionT(X.SC(0x620, 20, 'CP437'), 'by: ');
+                var names = [];
+                for (var i = 0; i < 47; i++) {
+                    var name = X.SC(0x2c + i * 32, 20, 'CP437').trim();
+                    if (name.length) names.push(name);
+                }
+                if (names.length) sOption(addEllipsis(names.join('; '), 0x100), 'instruments: ');
+            }
+        }
     }
     return audioModule.finish();
 }

@@ -12,8 +12,30 @@ function detect() {
         //ref http://hackipedia.org/browse.cgi/File%20formats/Music%20tracker/Digitrakker/DigiTrekker%20Module%20Format%20by%20Horst%20Beham%20Jr.%20v1.0.txt
         sName = "Horst Beham Jr.'s DigiTrekker module (.DTM)";
         bDetected = 1;
-        if (X.isVerbose())
-            sOptionT(X.SA(0x10, 20));
+        if (X.isVerbose()) {
+            // SONG and INST contain little-endian length-prefixed chunks.
+            var end = 8 + X.U32(4), p = 8, names = [];
+            if (end > X.Sz() || end < 8) end = 0;
+            for (var chunks = 0; p + 8 <= end && chunks < 1024; chunks++) {
+                var id = X.SA(p, 4), length = X.U32(p + 4), data = p + 8;
+                if (length > end - data) break;
+                if (id === 'NAME' && length) sOptionT(X.SA(data, Math.min(length, 256)).trim(), 'title: ');
+                if (id === 'INST') {
+                    var q = data, limit = data + length;
+                    for (var i = 0; q + 8 <= limit && i < 128 && names.length < 32; i++) {
+                        var part = X.SA(q, 4), size = X.U32(q + 4), body = q + 8;
+                        if (size > limit - body) break;
+                        if (part === 'samp' && size >= 32) {
+                            var name = X.SA(body, 32).trim();
+                            if (name.length) names.push(name);
+                        }
+                        q = body + size;
+                    }
+                }
+                p = data + length;
+            }
+            if (names.length) sOptionT(names.join('; '), 'instruments: ');
+        }
     }
     return audioModule.finish();
 }

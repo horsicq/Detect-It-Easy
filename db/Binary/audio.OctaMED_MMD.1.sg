@@ -53,22 +53,38 @@ function detect() {
         ch = 4;
         xsngs = X.U8(0x33);
         x = expp ? xsngs + 1 : 1;
-        if (expp) {
-            psongname = X.U32(expp + 0x2C, _BE);
-            if (psongname) {
+        if (expp && X.isVerbose()) {
+            // Expansion fields are file offsets. Never follow them outside the
+            // declared module length, even when the file has trailing data.
+            var moduleSize = X.U32(4, _BE);
+            var limit = moduleSize >= 0x34 && moduleSize <= X.Sz() ? moduleSize : 0;
+            function validSpan(offset, length, maximum) {
+                return limit && offset >= 0x34 && length > 0 && length <= maximum &&
+                    offset <= limit && length <= limit - offset;
+            }
+            if (limit && expp <= limit && 0x34 <= limit - expp) {
+                psongname = X.U32(expp + 0x2C, _BE);
                 songnamelen = X.U32(expp + 0x30, _BE);
-                if (songnamelen)
-                    songname = X.SC(psongname, songnamelen, 'CP1252');
-            }
-            pannotxt = X.U32(expp + 0x0C, _BE);
-            if (pannotxt > 0) {
+                if (validSpan(psongname, songnamelen, 4096))
+                    songname = X.SC(psongname, songnamelen, 'ISO-8859-1').trim();
+                pannotxt = X.U32(expp + 0x0C, _BE);
                 annolen = X.U32(expp + 0x10, _BE);
-                anno = X.SC(pannotxt, annolen, 'CP1252');
+                if (validSpan(pannotxt, annolen, 16384))
+                    anno = X.SC(pannotxt, annolen, 'ISO-8859-1').trim();
+                pMMDInstrInfo = X.U32(expp + 0x14, _BE);
+                var entries = X.U16(expp + 0x18, _BE);
+                var entrySize = X.U16(expp + 0x1A, _BE);
+                if (entries > 0 && entries <= 63 && entrySize >= 40 &&
+                    validSpan(pMMDInstrInfo, entries * entrySize, 65536)) {
+                    var names = [];
+                    for (var k = 0; k < entries && names.length < 32; k++) {
+                        var instrument = X.SC(pMMDInstrInfo + k * entrySize, 40, 'ISO-8859-1').trim();
+                        if (instrument) names.push(instrument);
+                    }
+                    iinfo = names.join('; ');
+                }
             }
-            pMMDInstrInfo = X.U32(expp + 0x14, _BE);
-            if (pMMDInstrInfo > 0)
-                iinfo = X.SC(expp, 40, 'CP1252');
-        } //if expp
+        }
         ptn = 0;
         ord = [];
         var ptntp = X.U32(0x10, _BE);
@@ -119,9 +135,9 @@ function detect() {
         bDetected = 1;
         if (X.isVerbose()) {
             if (songname != "<unnamed>" && songname != "<ohne Namen>")
-                sOption(songname);
-            sOptionT(anno);
-            sOptionT(iinfo, "ins0:");
+                sOption(songname, "title: ");
+            sOptionT(anno, "annotation: ");
+            sOptionT(iinfo, "instruments: ");
             if (x > 1) sOption(x, "×");
             sOption((X.isDeepScan() ? "ch:" + ch + " " : "") + "ord:" + ord.join("+") + " ptn:" + ptn + " smp:" + smp + " sz:" +
                 outSz(X.U32(4, _BE)))

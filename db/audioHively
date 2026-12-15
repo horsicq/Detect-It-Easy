@@ -6,6 +6,7 @@ function readAudioHively() {
     var trl, trk, ins, sub, sz = -1,
         i = 0,
         j = 0;
+    var instrumentLabels = [];
     var title = "",
         n, p = 0,
         c = "",
@@ -76,12 +77,29 @@ function readAudioHively() {
                 sz += 22 + spls * 5;
             }
         }
+        // The name table has its own big-endian offset in both AHX and HVL.
         title = "";
-        for (i = 0; i <= ins; i++) {
-            var r = sz;
-            while (X.U8(sz) && sz < X.Sz()) sz++;
-            if (!i) title = X.SA(r, sz - r);
-            sz++
+        var nameOffset = X.U16(4, _BE), names = [];
+        if (nameOffset < sz || nameOffset >= X.Sz()) {
+            bad++;
+        } else {
+            var namePos = nameOffset, namesValid = true;
+            for (i = 0; i <= ins; i++) {
+                var start = namePos;
+                while (namePos < X.Sz() && X.U8(namePos) !== 0) namePos++;
+                if (namePos >= X.Sz()) { namesValid = false; break; }
+                if (X.isVerbose() && namePos - start <= 256) names.push(X.SA(start, namePos - start).trim());
+                namePos++;
+            }
+            if (!namesValid) bad++;
+            else {
+                sz = namePos;
+                if (X.isVerbose() && names.length) {
+                    title = names[0];
+                    for (var k = 1; k < names.length && instrumentLabels.length < 32; k++)
+                        if (names[k]) instrumentLabels.push(names[k]);
+                }
+            }
         }
         if (sz > X.Sz()) bad++;
         return true
@@ -96,7 +114,8 @@ function readAudioHively() {
         bDetected = 1;
         if (bad) sVersion += "/malformed" + bad;
         if (X.isVerbose()) {
-            if (title != "") sOption(title);
+            if (title != "") sOption(title, "title: ");
+            if (instrumentLabels.length) sOptionT(addEllipsis(instrumentLabels.join("; "), 512), "instruments: ");
             if (sub) sOption(sub, "×");
             n = 0;
             p = 14 + sub * 2 + ord * 8;

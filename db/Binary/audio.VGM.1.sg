@@ -29,36 +29,32 @@ function detect() {
         if (nV >= 150 && eoh < 0x40) bad = '!dataofs';
         sVersion = "v" + (nV / 100).toFixed(2);
         if (X.isVerbose()) {
-            tags = []; //11 of them
+            tags = [];
             gd3p = X.U32(0x14, _LE) + 0x14;
-            if (gd3p > 0x14)
-                if (X.SA(gd3p, 4) === "Gd3 ") {
-                    sVersion += "/Gd3 v" + (X.readBytes(gd3p + 4, 4).join("") / 100);
-                    taglen = X.U32(gd3p + 8, _LE);
-                    gd3p += 12;
-                    if (gd3p + taglen > X.Sz()) bad = bad.addIfNone('!tagsz');
-                    i = 0;
-                    while (i < 11 && gd3p <= X.Sz()) {
-                        tpos = X.fSig(gd3p, TOEOF, "0000");
-                        if (tpos >= 0) {
-                            tags[i] = X.SU16(gd3p, taglen);
-                            gd3p += tags[i].length * 2 + 2;
-                        } else {
-                            tags[i] = "";
-                            gd3p += 2
-                        }
-                        i++;
-                    }
-                    if (i < 11) bad = bad.addIfNone('!tagnum');
-                    else tagn = Math.max(0, i - 1);
-                    sOption(slashTag(tags[0], tags[1]));
-                    sOption(slashTag(tags[6], tags[7]), "by: ");
-                    sOption(slashTag(tags[2], tags[3]), "for: ");
-                    sOption(slashTag(tags[4], tags[5]), "on: ");
-                    sOption(tags[8], "date: ");
-                    sOption(tags[9], "ripper: ");
-                    sOption(tags[10], "notes: ")
+            if (gd3p > 0x14 && gd3p <= X.Sz() - 12 && X.SA(gd3p, 4) === "Gd3 ") {
+                sVersion += "/Gd3 v" + (X.readBytes(gd3p + 4, 4).join("") / 100);
+                taglen = X.U32(gd3p + 8, _LE);
+                gd3p += 12;
+                var end = gd3p + taglen, tagValid = !(taglen & 1) && taglen <= 16384 && end <= X.Sz();
+                if (!tagValid) bad = bad.addIfNone('!tagsz');
+                for (i = 0; tagValid && i < 11; i++) {
+                    var start = gd3p;
+                    while (gd3p + 2 <= end && X.U16(gd3p, _LE) !== 0) gd3p += 2;
+                    if (gd3p + 2 > end) { tagValid = false; break; }
+                    tags.push(gd3p === start ? "" : X.SU16(start, (gd3p - start) / 2));
+                    gd3p += 2;
                 }
+                if (!tagValid || tags.length !== 11) bad = bad.addIfNone('!tagnum');
+                else {
+                    sOptionT(slashTag(tags[0], tags[1]), "title: ");
+                    sOptionT(slashTag(tags[6], tags[7]), "by: ");
+                    sOptionT(slashTag(tags[2], tags[3]), "for: ");
+                    sOptionT(slashTag(tags[4], tags[5]), "on: ");
+                    sOptionT(tags[8], "date: ");
+                    sOptionT(tags[9], "ripper: ");
+                    sOptionT(tags[10], "notes: ");
+                }
+            }
             smp = X.U32(0x18);
             if (!smp) bad = bad.addIfNone('!badlen');
             lp = X.U32(0x1C) + 0x1C;

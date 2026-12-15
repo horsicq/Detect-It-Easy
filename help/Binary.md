@@ -992,3 +992,6 @@ For convenience, shorter method names are available:
 
 
 **`QString getFamiStudioFields()`** returns a JSON object with the project name (`title`), author and copyright from a supported FamiStudio project, or an empty string on unsupported or malformed input. Compressed and expanded data are limited to 4 MiB. The name describes the project, which can contain several songs.
+
+
+**`QString getJazz2Fields()`** returns supported MUSE/J2B title and playback fields as JSON, or an empty string for invalid or unsupported input. Compressed and expanded data are each limited to 4 MiB.
