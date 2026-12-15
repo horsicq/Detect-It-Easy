@@ -19,20 +19,18 @@ function detect() {
             sVersion = "for " + X.SA(l + 7, r - l - 7)
         }
         if (X.isVerbose()) {
-            l = X.fStr(r, 0x80, "Title=");
-            if (l >= 0) {
-                r = X.fSig(l + 6, 0x40, "0D0A");
-                sOption(X.SA(l + 6, r - l - 6))
+            // Fields can be absent or appear in any order.
+            var header = X.SA(0, Math.min(X.Sz(), 4096));
+            var section = /(?:^|\r?\n)\[Settings\]\r?\n([\s\S]*?)(?=\r?\n\[|$)/.exec(header);
+            var settings = section ? section[1] : "";
+            if (header.length < X.Sz() && !/\r?\n\[/.test(header.slice(section ? section.index + section[0].length : 0))) {
+                settings = settings.replace(/[^\r\n]*$/, "");
             }
-            l = X.fStr(r, 0x80, "Author=");
-            if (l >= 0) {
-                r = X.fSig(l + 7, 0x40, "0D0A");
-                sOption(X.SA(l + 7, r - l - 7), "by: ")
-            }
-            l = X.fStr(r, 0x80, "Speed=");
-            if (l >= 0) {
-                r = X.fSig(l + 7, 0x40, "0D0A");
-                sOption(X.SA(l + 7, r - l - 7), "spd:")
+            var fields = [["Title", "title: "], ["Author", "by: "], ["Speed", "spd:"]];
+            for (var i = 0; i < fields.length; i++) {
+                var re = new RegExp("(?:^|\\r?\\n)" + fields[i][0] + "=([^\\r\\n]*)");
+                var match = re.exec(settings);
+                if (match && match[1]) sOption(match[1], fields[i][1]);
             }
         }
     }

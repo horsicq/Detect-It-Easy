@@ -11,11 +11,24 @@ function detect() {
         audioModule.headerGroup = 1;
         sName = "Oskari Tammelin's Jeskola Buzz module (.BMX)";
         bDetected = 1;
-        // Do NOT waste time trying to extract anything else...
-        // You'll find the format dox lie and formats differ
-        // For example, the no. of machines overlaps with some beta's version string
-        // For example, that beta has no float x/y coordinates
-        // And there is no signature difference.
+        if (X.isVerbose()) {
+            // The section table gives offsets and lengths independently of machine layouts.
+            var count = X.U32(4, _LE), size = X.Sz();
+            if (count <= 12 && 8 + count * 12 <= size) {
+                for (var i = 0; i < count; i++) {
+                    var entry = 8 + i * 12, pos = X.U32(entry + 4, _LE), len = X.U32(entry + 8, _LE);
+                    if (pos > size || len > size - pos) continue;
+                    if (X.c("'BVER'", entry) && len > 0) {
+                        sOptionT(X.SA(pos, Math.min(len, 128)), "tracker: ");
+                    } else if (X.c("'BLAH'", entry) && len >= 4) {
+                        var textLength = X.U32(pos, _LE);
+                        if (textLength > 0 && textLength <= len - 4) {
+                            sOptionT(X.SA(pos + 4, Math.min(textLength, 256)).replace(/[\r\n]+/g, " "), "info: ");
+                        }
+                    }
+                }
+            }
+        }
     }
     return audioModule.finish();
 }

@@ -1,20 +1,31 @@
 // Detect It Easy: detection rule file
-// Author: BJNFNE <bjnfne@web.de>
-// Created with Audiacity
-
-// https://fileinfo.com/extension/pvf
+// Portable Voice Format. Binary PCM header: https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/pvfdec.c
 meta("audio", "Portable Voice Format (.PVF)");
 
 function detect() {
-    if (Binary.compare("'PVF'")) {
+    if (!Binary.compare("'PVF'")) return false;
+    var size = X.Sz();
+    var head = X.SA(0, Math.min(size, 80));
+    var m = /^PVF1\n([0-9]+)[ \t]+([0-9]+)[ \t]+([0-9]+)[ \t]*\r?\n/.exec(head);
+    if (m) {
+        var channels = Number(m[1]), rate = Number(m[2]), bits = Number(m[3]);
+        if (channels > 0 && channels <= 256 && rate > 0 && rate <= 10000000 && [8, 16, 24, 32].indexOf(bits) >= 0) {
+            bDetected = true;
+            if (X.isVerbose()) {
+                sVersion = String(rate);
+                sOption("ch:" + channels + " bits:" + bits);
+                var bytes = size - m[0].length, frame = channels * (bits / 8);
+                if (bytes >= 0 && bytes % frame === 0) sOption("duration:" + (bytes / frame / rate).toFixed(3) + " s");
+            }
+        }
+    }
+    if (!bDetected) {
+        // Preserve detection for older inputs already accepted by this rule.
         var freq = Binary.getString(7, 5).trim();
-
         if (/^[0-9]{5}/.test(freq)) {
             if (X.isVerbose()) sVersion = freq;
             bDetected = true;
         }
-
     }
-
     return result();
 }
