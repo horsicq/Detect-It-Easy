@@ -1,0 +1,72 @@
+function npSamples(r,n,t,e){if(n<1||31<n||r+(n-1)*t+8>X.Sz())return-1
+for(var f=0,i=0;i<n;i++,r+=t){var a=X.U16(r,_BE),u=X.U8(r+2),U=X.U8(r+3),o=X.U16(r+4,_BE),E=X.U16(r+6,_BE)
+if("mosh"==e&&(E=a,o=X.U16(r+2,_BE),u=X.U8(r+4),U=X.U8(r+5),a=X.U16(r+6,_BE)),"binary"==e&&(o=X.U16(r+6,_BE),E=X.U16(r+4,_BE)),"hcd"==e&&(o-=837),"gnu"==e&&(U=Math.floor(U/2)),"polka"==e&&(o=Math.floor(o/2)),32768<=a||15<u||64<U||o<0)return-1
+if("laxity"==e&&u)return-1
+if("acid"!=e)if("hornet"==e){if((a?a+16:2)<o+E)return-1}else if("compressed"==e||"laxity"==e){if(a?a<o+E:1!=E)return-1}else if("standard"==e){if(a&&a<o+E)return-1}else if(a<o||a+1<o+E||o&&!E)return-1
+f+=2*a}return f}function npPatterns(r,n,t){if(n<1||128<n||r+n>X.Sz())return 0
+for(var e=0,f=0;f<n;f++){var i=X.U8(r+f)
+if(t<=i)return 0
+e<i&&(e=i)}return e+1}function npNotes(r,n,t,e){var f=[856,808,762,720,678,640,604,570,538,508,480,453,428,404,381,360,339,320,302,285,269,254,240,226,214,202,190,180,170,160,151,143,135,127,120,113]
+if(r+4*n>X.Sz())return!1
+for(var i=!1,a=0;a<n;a++,r+=4){var u=X.U16(r,_BE)
+if(5119<u)return!1
+u=4095&u
+if(u){if(u<t||e&&f.indexOf(u)<0)return!1
+i=!0}}return!e||i}function npInfo(r,n,t,e){return X.isVerbose()&&(0<=r&&r+20<=X.Sz()&&(r=X.SC(r,20,"ISO-8859-1").split("\0")[0].trim())&&!/[\x00-\x1f\x7f-\x9f]/.test(r)&&sOption(r,"title: "),n&&sOption(n,"orders: "),t&&sOption(t,"patterns: "),e)&&sOption(e,"sample bytes: "),bDetected=1,result()}function npChannelPlayer(){if(X.Sz()<26)return 0
+var r=X.U16(0,_BE)
+if(10!=(61455&r)||r<26||506<r||r>X.Sz())return 0
+var n=X.U16(2,_BE),t=X.U16(4,_BE),e=X.U32(6,_BE),f=r+n
+if(!n||!t||!e||f+t+e>X.Sz())return 0
+for(var i=0,a=10;a<r;a+=16){var u=X.U32(a,_BE),U=X.U16(a+4,_BE),o=X.U32(a+8,_BE)
+if(2088960<u||2088960<o||32768<=U||64<X.U16(a+6,_BE))return 0
+if(!U&&o!=u||X.U16(a+14,_BE)%72)return 0
+i+=2*U}if(i!=e)return 0
+for(var E=f+t-4,a=f;a<E;a++)if(128==X.U8(a)&&X.U8(++a)<16){for(a=f;a<E;a+=4)if(2155905152==X.U32(a,_BE))return 3
+return 2}return 1}function npNoisePacker(r){if(X.Sz()<32)return""
+var n=X.U16(0,_BE)
+if(12!=(61455&n)||n<28||508<n||n>X.Sz())return""
+var t=n>>4,e=X.U16(2,_BE),f=X.U16(4,_BE),i=X.U16(6,_BE),a=n+e+f
+if(!e||254<e||!f||!i||(e|f|i)%2)return""
+if(X.U16(n-4,_BE)!=e||a+i>X.Sz())return""
+for(var u=0,U=3==r,o=!1,E=0;E<t;E++){var B=8+16*E,_=U?B+2:B,v=U?B:B+6,s=X.U16(_+4,_BE)
+if(2088960<X.U32(_,_BE)||2088960<X.U32(B+8,_BE))return""
+if(32768<s||!U&&!s||15<X.U8(v)||64<X.U8(v+1))return""
+_=X.U16(B+12,_BE),v=X.U16(B+14,_BE)
+if(s<_+v){if(U||_+Math.floor(v/2)>s)return""
+o=!0}u+=2*s}if(!u||a+i+u>X.Sz())return""
+for(var p=0,B=n;B<n+e;B+=2){var S=X.U16(B,_BE)
+if(S%8)return""
+p=Math.max(p,S/8+1)}if(8*p!=f)return""
+for(B=a;B<a+i;){var z=X.U8(B++)
+if(!(U&&128<=z)){if(73<z||a+i<B+2){if(z||B!=a+i)return""
+break}var c=X.U8(B++),l=X.U8(B++)
+if(U){if(10==(15&c)||13==(15&c)&&100<l)return""}else{if(t<16*(1&z)+(c>>4))return""
+15&c||!l||(o=!0)}}}return U||(o?1:2)==r?npInfo(-1,e/2,p,u):""}function npCryptoHeader(r){return X.Sz()<r+378||!X.U8(r+248)||127<X.U8(r+248)||127<X.U8(r+249)||63<X.U8(r+250)||63<X.U8(r+251)||X.Sz()>=r+630&&/^(M\.K\.|M&K!|FLT4|EXO4|UNIC|SNT\.)$/.test(X.SA(r+626,4))?-1:npSamples(r,31,8,"standard")}function npProPacker(r){if(X.Sz()<894)return""
+if(10==r?!X.U8(378)||!X.U8(379):0!=X.U16(762,_BE))return""
+var n=npCryptoHeader(0)
+if(n<=0)return""
+for(var t=0,e=250;e<762;e++)t=Math.max(t,X.U8(e)+1)
+var f=762+t*(10==r?256:128)
+if(f+n>X.Sz())return""
+var i=762,a=64*t
+if(10!=r){if(4+f>X.Sz())return""
+var u=X.U32(f,_BE)
+if(!u||u%4||4+f+u+n>X.Sz())return""
+for(var U=!0,e=762;e<Math.min(f,1274);e+=2){var o=X.U16(e,_BE)
+if(6144<=o)return""
+o%4&&(U=!1)}if((U?30:21)!=r)return""
+i=4+f,a=Math.min(128,u/4)}for(var E=!1,B=0;B<a;B++){var _=X.U16(i+4*B,_BE)
+if(_){if(_<113||4952<_)return""
+E=!0}}return E?npInfo(-1,X.U8(248),0,n):""}function npPackedNotes(r,n,t){var e=r+768*n
+if(e>X.Sz())return!1
+for(var f=!1,i=!0,a=r;a<e;a+=3){var u=X.U8(a)
+if(t?102<u:37<(63&u))return!1
+63&u&&(f=!0),(a-r)%4==0&&(u=4095&X.U16(a,_BE))&&(u<113||856<u)&&(i=!1)}return f&&!i}function npTrackerPacker(){var r=X.U16(28,_BE)
+if(!r||r%8||248<r||32+r>X.Sz())return""
+for(var n=0,t=30;t<30+r;t+=8){var e=X.U16(t+2,_BE)
+if(!e)return""
+n+=2*e}var f=X.U16(t,_BE)
+if(t+=2,!f||128<f||t+2*f>X.Sz())return""
+for(var i=0,a=0;a<f;a++,t+=2){var u=X.U16(t,_BE)
+if(u%8)return""
+i=Math.max(i,u/8+1)}return(t+=8*i)+2>X.Sz()||t+2+X.U16(t,_BE)+n>X.Sz()?"":npInfo(8,f,i,n)}
