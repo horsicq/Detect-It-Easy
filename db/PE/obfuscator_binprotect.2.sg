@@ -1,0 +1,37 @@
+// Detect It Easy: detection rule file
+
+// https://github.com/noahware/binprotect
+// binprotect rewrites the image 1:1 as a mapped memory image: every file-backed
+// section has PointerToRawData == VirtualAddress and SizeOfRawData == VirtualSize.
+meta("obfuscator", "binprotect");
+
+function detect() {
+    if (!PE.is64()) return;
+
+    var n = PE.getNumberOfSections();
+    if (n < 3 || n > 16) return;
+    if (PE.getSectionName(0) !== ".text") return;
+    if (PE.getSectionName(PE.getEntryPointSection()) !== ".text") return;
+
+    var matched = 0;
+    var i = 0;
+
+    for (; i < n; ++i) {
+        var fileSize = PE.getSectionFileSize(i);
+
+        if (fileSize > 0) {
+            var section = PE.section[i];
+
+            if (fileSize !== PE.getSectionVirtualSize(i)) return;
+            if (section.FileOffset !== section.VirtualAddress) return;
+
+            matched++;
+        }
+    }
+
+    if (matched >= 3) {
+        bDetected = true;
+    }
+
+    return result();
+}
