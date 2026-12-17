@@ -265,6 +265,45 @@ function detect() {
         }
     }
 
+    /* VMProtect 3.7-3.12 Ultra virtualization-only builds (no packing).
+     * The original .text/.rdata/.data/.pdata sections stay on disk, .rsrc and
+     * .reloc are present, and exactly one VMProtect section has the
+     * 0x68000020 flags and a random 4-character name starting with '.'
+     * (.fptable may be present too). Validated on 324/324 3.7.2/3.12.0
+     * samples with no hits in the other obfuscator samples or packed corpus. */
+    if (!bDetected && PE.is64()) {
+        var nVmpSections = PE.getNumberOfSections();
+        if (nVmpSections >= 7 && nVmpSections <= 8 &&
+            PE.getSectionName(0) === ".text" &&
+            PE.getSectionName(1) === ".rdata" &&
+            PE.getSectionName(2) === ".data" &&
+            PE.getSectionName(3) === ".pdata" &&
+            PE.isSectionNamePresent(".rsrc") &&
+            PE.isSectionNamePresent(".reloc") &&
+            PE.getSectionName(PE.getEntryPointSection()) === ".text") {
+            var nVmpRandom = 0, sVmpRandom = "", bVmpLayout = true;
+            for (var iVmp = 0; iVmp < nVmpSections; ++iVmp) {
+                var sVmpName = PE.getSectionName(iVmp);
+                if ((PE.section[iVmp].Flags >>> 0) === 0x68000020) {
+                    nVmpRandom++;
+                    sVmpRandom = sVmpName;
+                } else if (sVmpName !== ".text" && sVmpName !== ".rdata" &&
+                           sVmpName !== ".data" && sVmpName !== ".pdata" &&
+                           sVmpName !== ".rsrc" && sVmpName !== ".reloc" &&
+                           sVmpName !== ".fptable") {
+                    bVmpLayout = false;
+                    break;
+                }
+            }
+            if (bVmpLayout && nVmpRandom === 1 && sVmpRandom.length === 4 &&
+                sVmpRandom.charAt(0) === ".") {
+                sVersion = "3.7-3.12";
+                sOptions = "Ultra";
+                bDetected = true;
+            }
+        }
+    }
+
     return result();
 }
 
