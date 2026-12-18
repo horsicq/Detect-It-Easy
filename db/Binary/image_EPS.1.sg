@@ -5,6 +5,18 @@
 meta("image", "Encapsulated PostScript (.EPS)");
 
 function detect() {
+    if (Binary.getSize() >= 0x40 && Binary.compare("C5D0D3C6")) {
+        // DOS EPS binary header: PostScript offset/length, WMF and TIFF preview offset/length, checksum
+        var nPs = Binary.read_uint32(4), nPsLen = Binary.read_uint32(8), nWmf = Binary.read_uint32(12), nTif = Binary.read_uint32(20);
+        if (nPs >= 30 && nPsLen && nPs + nPsLen <= Binary.getSize() && Binary.compare("'%!PS-Adobe-'", nPs)) {
+            if (Binary.compare("' EPSF-'", nPs + 0x0E)) sVersion = sVersion.append(Binary.getString(nPs + 0x0B, 0x03), Binary.getString(nPs + 0x14, 0x03));
+            sOptions = sOptions.append("DOS binary header");
+            if (nTif) sOptions = sOptions.append("TIFF preview");
+            if (nWmf) sOptions = sOptions.append("WMF preview");
+            bDetected = true;
+        }
+        return result();
+    }
     if (Binary.getSize() >= 0x40) {
         if (Binary.compare("'%!PS-Adobe-'", 0x00) && Binary.compare("' EPSF-'", 0x0E)) {
             sVersion = sVersion.append(Binary.getString(0x0B, 0x03), Binary.getString(0x14, 0x03));

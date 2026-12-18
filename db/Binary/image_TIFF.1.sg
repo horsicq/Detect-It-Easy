@@ -5,6 +5,25 @@
 meta("image", "Tagged Image File Format (.TIFF)");
 
 function detect() {
+    if (Binary.getSize() >= 0x20 && (Binary.compare("4D4D002B00080000") || Binary.compare("49492B0008000000"))) {
+        // BigTIFF: 8-byte offsets, 20-byte IFD entries
+        var bBE = Binary.compare("4D4D"), nIfd = Binary.read_uint32(bBE ? 12 : 8, bBE);
+        if (Binary.read_uint32(bBE ? 8 : 12, bBE) || nIfd < 16 || nIfd + 8 > Binary.getSize()) return result();
+        var nCnt = Binary.read_uint32(bBE ? nIfd + 4 : nIfd, bBE), nW = 0, nH = 0;
+        if (!nCnt || nCnt > 4096) return result();
+        for (var i = 0, p = nIfd + 8; i < nCnt && p + 20 <= Binary.getSize(); i++, p += 20) {
+            var nTag = Binary.read_uint16(p, bBE), nTyp = Binary.read_uint16(p + 2, bBE), nVal;
+            if (nTyp == 3) nVal = Binary.read_uint16(p + 12, bBE);
+            else if (nTyp == 4) nVal = Binary.read_uint32(p + 12, bBE);
+            else if (nTyp == 16) nVal = Binary.read_uint32(bBE ? p + 16 : p + 12, bBE);
+            if (nTag == 0x100) nW = nVal; else if (nTag == 0x101) nH = nVal;
+        }
+        sVersion = "BigTIFF";
+        sOption(bBE ? "BE" : "LE");
+        if (nW && nH) sOption(nW + "x" + nH);
+        bDetected = true;
+        return result();
+    }
     if (Binary.getSize() >= 0x0E) {
         bDetected = true;
         switch (Binary.read_uint32(0x00, _BE)) {
