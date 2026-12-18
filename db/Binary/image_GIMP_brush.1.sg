@@ -1,0 +1,39 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: https://developer.gimp.org/core/standards/gbr/ , https://developer.gimp.org/core/standards/gih/
+
+meta("image");
+
+function detect() {
+    if (X.Sz() < 28) return result();
+    var p = 0, gih = false, cells = 0;
+    if (X.U8(0) != 0 && !X.c("'GIMP'", 20)) {
+        // GIMP image hose (.GIH): name line, "<cells> ncells:<n> ..." line, then GBR brushes
+        var e1 = X.fSig(0, Math.min(X.Sz(), 256), "0A");
+        if (e1 <= 0) return result();
+        var e2 = X.fSig(e1 + 1, Math.min(X.Sz() - e1 - 1, 512), "0A");
+        if (e2 < 0) return result();
+        var l2 = X.SA(e1 + 1, e2 - e1 - 1), m = l2.match(/^(\d+) ncells:(\d+) /);
+        if (!m) return result();
+        gih = true; cells = parseInt(m[1], 10); p = e2 + 1;
+    }
+    var hs = X.U32(p, _BE), v = X.U32(p + 4, _BE), w = X.U32(p + 8, _BE), h = X.U32(p + 12, _BE), b = X.U32(p + 16, _BE);
+    if (!w || !h || w > 65535 || h > 65535 || hs > 0x10000 || hs < 20) return result();
+    if (X.c("'GIMP'", p + 20)) {
+        if ((v != 2 && v != 3) || hs < 28 || !(b == 1 || b == 2 || b == 4)) return result();
+        sName = gih ? "GIMP image hose (.GIH)" : "GIMP brush (.GBR)";
+        sVersion = "v" + v;
+    } else if (X.c("'GPAT'", p + 20)) {
+        // GIMP patterns are reported by format_PAT.1.sg
+        return result();
+    } else if (v == 1 && hs == 20 && (b == 1) && !gih) {
+        // version 1 brush: no magic, header 20 bytes + name? (pre-GIMP-1.0); require exact size
+        if (X.Sz() != hs + w * h * b) return result();
+        sName = "GIMP brush (.GBR)"; sVersion = "v1";
+    } else return result();
+    sOption(w + "x" + h);
+    sOption(b * 8, "", " bits");
+    if (gih) sOption(cells, "cells:");
+    bDetected = true;
+    return result();
+}

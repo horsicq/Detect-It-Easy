@@ -1,0 +1,24 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: BITMAPINFOHEADER / BITMAPV4HEADER / BITMAPV5HEADER without BITMAPFILEHEADER (clipboard CF_DIB, .DIB files)
+// There is no magic, so the header fields and the exact file size must agree.
+
+meta("image", "Device-independent bitmap (.DIB)");
+
+function detect() {
+    var hs = X.U32(0);
+    if ((hs != 40 && hs != 108 && hs != 124) || X.Sz() < hs + 4) return result();
+    var w = X.I32(4), h = X.I32(8), pl = X.U16(12), bpp = X.U16(14), comp = X.U32(16), isz = X.U32(20), clr = X.U32(32);
+    if (pl != 1 || w <= 0 || w > 65535 || !h || Math.abs(h) > 65535 || [1, 4, 8, 16, 24, 32].indexOf(bpp) < 0) return result();
+    if ([0, 1, 2, 3, 6].indexOf(comp) < 0 || clr > 256 && bpp <= 8 || clr > 65536) return result();
+    var pal = (clr ? clr : (bpp <= 8 ? 1 << bpp : 0)) * 4, masks = (hs == 40 && comp == 3) ? 12 : (hs == 40 && comp == 6 ? 16 : 0);
+    var row = Math.floor((w * bpp + 31) / 32) * 4, raw = row * Math.abs(h);
+    var off = hs + masks + pal, ok = false;
+    if (comp == 0 || comp == 3 || comp == 6) ok = X.Sz() == off + raw || (isz == raw && X.Sz() == off + isz);
+    else ok = isz > 0 && X.Sz() == off + isz;
+    if (!ok) return result();
+    sOption(w + "x" + Math.abs(h));
+    sOption(bpp, "", " bpp");
+    bDetected = true;
+    return result();
+}

@@ -1,0 +1,35 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: ISO/IEC 23008-12 (HEIF), AV1 Image File Format (AVIF) brands; ispe property for the size
+
+meta("image");
+
+function heifKind() {
+    if (X.Sz() < 24 || !X.c("'ftyp'", 4)) return "";
+    var bsz = X.U32(0, _BE);
+    if (bsz < 16 || bsz > 256 || bsz > X.Sz()) return "";
+    var a = [X.SA(8, 4)];
+    for (var p = 16; p + 4 <= bsz; p += 4) a.push(X.SA(p, 4));
+    var mj = a[0], all = "|" + a.join("|") + "|";
+    if (mj == "avif" || mj == "avis") return mj;
+    if (["heic", "heix", "heim", "heis", "hevc", "hevx", "heif"].indexOf(mj) >= 0) return mj;
+    if (mj == "mif1" || mj == "msf1" || mj == "mif2") {
+        if (all.indexOf("|avif|") >= 0 || all.indexOf("|avis|") >= 0) return "avif";
+        if (all.indexOf("|heic|") >= 0 || all.indexOf("|heix|") >= 0) return "heic";
+        return mj;
+    }
+    return "";
+}
+
+function detect() {
+    var k = heifKind();
+    if (!k) return result();
+    if (k == "avif" || k == "avis") sName = "AV1 Image File Format (.AVIF)";
+    else sName = "High Efficiency Image File Format (.HEIF,.HEIC)";
+    sOption(k, "brand:");
+    if (k == "avis" || k == "msf1" || k == "hevc" || k == "hevx") sOption("sequence");
+    var p = X.fSig(8, Math.min(X.Sz() - 8, 0x4000), "'ispe'00000000");
+    if (p > 0 && p + 16 <= X.Sz()) sOption(X.U32(p + 8, _BE) + "x" + X.U32(p + 12, _BE));
+    bDetected = true;
+    return result();
+}

@@ -1,0 +1,49 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: ITU-T T.800 (JPEG 2000 Part 1) Annex A (SIZ) and Annex I (JP2 boxes); T.801 (JPX); T.814 (HTJ2K)
+
+meta("image", "JPEG 2000");
+
+function sizInfo(p) {
+    // SIZ marker segment at p (FF51): Lsiz, Rsiz, Xsiz, Ysiz, XOsiz, YOsiz, ..., Csiz
+    var lsiz = X.U16(p + 2, _BE), csiz = X.U16(p + 38, _BE);
+    if (csiz < 1 || csiz > 16384 || lsiz != 38 + 3 * csiz) return false;
+    var w = X.U32(p + 6, _BE) - X.U32(p + 14, _BE), h = X.U32(p + 10, _BE) - X.U32(p + 18, _BE);
+    if (w <= 0 || h <= 0) return false;
+    var d = (X.U8(p + 40) & 0x7F) + 1;
+    sOption(w + "x" + h);
+    sOption(csiz + " comp");
+    sOption(d + " bits");
+    if (X.U16(p + 4, _BE) & 0x4000) sOption("HTJ2K");
+    return true;
+}
+
+function detect() {
+    if (X.Sz() < 0x30) return result();
+    if (X.c("FF4FFF51")) {
+        if (!sizInfo(2)) return result();
+        sName = "JPEG 2000 codestream (.J2K,.J2C,.JPC)";
+        bDetected = true;
+    } else if (X.c("0000000C'jP  '0D0A870A")) {
+        var brand = X.SA(20, 4);
+        switch (brand) {
+            case "jp2 ": sName = "JPEG 2000 image (.JP2)"; break;
+            case "jpx ": sName = "JPEG 2000 Part 2 image (.JPX,.JPF)"; break;
+            case "jpm ": sName = "JPEG 2000 compound image (.JPM)"; break;
+            case "mjp2": sName = "Motion JPEG 2000 (.MJ2)"; break;
+            case "jph ": sName = "High-Throughput JPEG 2000 image (.JPH)"; break;
+            default:
+                if (!X.c("'ftyp'", 16)) return result();
+                sName = "JPEG 2000 image (.JP2)"; sOption(brand.trim(), "brand:");
+        }
+        // first codestream (jp2c box) within the first 64 KiB: report its SIZ
+        var c = X.fSig(32, Math.min(X.Sz() - 32, 0x10000), "'jp2c'FF4FFF51");
+        if (c > 0) sizInfo(c + 6);
+        else {
+            var ih = X.fSig(32, Math.min(X.Sz() - 32, 0x1000), "'ihdr'");
+            if (ih > 0) sOption(X.U32(ih + 8, _BE) + "x" + X.U32(ih + 4, _BE));
+        }
+        bDetected = true;
+    }
+    return result();
+}

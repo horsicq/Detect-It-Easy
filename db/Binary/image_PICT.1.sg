@@ -1,0 +1,34 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: Inside Macintosh: Imaging With QuickDraw, Appendix A (PICT v1 1101, v2 0011 02FF 0C00)
+
+meta("image", "Apple QuickDraw picture (.PICT,.PCT)");
+
+function pictAt(p) {
+    // picSize, picFrame (top, left, bottom, right), then the version opcode
+    if (X.Sz() < p + 14) return 0;
+    var t = X.I16(p + 2, _BE), l = X.I16(p + 4, _BE), b = X.I16(p + 6, _BE), r = X.I16(p + 8, _BE);
+    if (b <= t || r <= l) return 0;
+    if (X.Sz() >= p + 18 && X.c("001102FF0C00", p + 10)) {
+        var v = X.I16(p + 16, _BE);
+        if (v != -1 && v != -2) return 0;
+        return 2;
+    }
+    // version 1: only behind the 512-byte header, and picSize must match the file
+    if (p == 512 && X.c("1101", p + 10)) {
+        var sz = X.U16(p, _BE), rest = X.Sz() - p;
+        if (sz == (rest & 0xFFFF) || sz + 1 == (rest & 0xFFFF) || sz == ((rest - 1) & 0xFFFF)) return 1;
+    }
+    return 0;
+}
+
+function detect() {
+    var p = 512, v = pictAt(512);
+    if (!v) { p = 0; v = pictAt(0); }
+    if (!v) return result();
+    sVersion = "v" + v;
+    sOption((X.I16(p + 8, _BE) - X.I16(p + 4, _BE)) + "x" + (X.I16(p + 6, _BE) - X.I16(p + 2, _BE)));
+    if (!p) sOption("no 512-byte header");
+    bDetected = true;
+    return result();
+}

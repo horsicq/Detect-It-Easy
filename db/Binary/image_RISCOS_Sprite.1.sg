@@ -1,0 +1,31 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: RISC OS PRM 1-749 (sprite area without its first word, sprite control blocks)
+
+meta("image", "RISC OS sprite file (.SPR,,FF9)");
+
+function detect() {
+    var sz = X.Sz();
+    if (sz < 12 + 44) return result();
+    var n = X.U32(0), first = X.U32(4), free = X.U32(8);
+    if (!n || n > 10000 || first < 16 || first - 4 + 44 > sz || free - 4 > sz || free < first) return result();
+    var p = first - 4, cnt = 0, nm = "";
+    // walk the sprite chain: next offset, name[12], width-1 words, height-1, first bit, last bit, image, mask, mode
+    for (var i = 0; i < n && i < 256; i++) {
+        var nx = X.U32(p), w = X.U32(p + 16), h = X.U32(p + 20), fb = X.U32(p + 24), lb = X.U32(p + 28), io = X.U32(p + 32), mo = X.U32(p + 36);
+        if (nx < 44 || p + nx > sz || w > 4096 || h > 8192 || fb > 31 || lb > 31 || io < 44 || io > nx || mo < 44 || mo > nx) return result();
+        for (var k = 0; k < 12; k++) {
+            var c = X.U8(p + 4 + k);
+            if (!c) break;
+            if (c < 0x20 || c > 0x7E) return result();
+        }
+        if (!cnt) nm = X.SA(p + 4, 12).replace(/\0.*$/, "");
+        cnt++; p += nx;
+        if (p >= free - 4) break;
+    }
+    if (p != free - 4) return result();
+    sOption(n, "sprites:");
+    if (nm) sOption(nm);
+    bDetected = true;
+    return result();
+}

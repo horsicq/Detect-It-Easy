@@ -1,0 +1,35 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: https://spider-em.github.io/SPIDER/docs/image_doc.html , Pillow SpiderImagePlugin.isSpiderHeader
+
+meta("image", "SPIDER image (.SPI)");
+
+function f32(p, be) {
+    var b = X.U32(p, be), s = (b >>> 31) ? -1 : 1, e = (b >>> 23) & 0xFF, m = b & 0x7FFFFF;
+    if (e == 0xFF) return NaN;
+    if (!e) return s * m * Math.pow(2, -149);
+    return s * (1 + m / 8388608) * Math.pow(2, e - 127);
+}
+
+function isInt(v) { return !isNaN(v) && Math.floor(v) == v; }
+
+function detect() {
+    if (X.Sz() < 1024) return result();
+    var be = null;
+    for (var k = 0; k < 2; k++) {
+        var e = k ? _BE : _LE;
+        var nslice = f32(0, e), nrow = f32(4, e), iform = f32(16, e), nsam = f32(44, e), labrec = f32(48, e),
+            labbyt = f32(84, e), lenbyt = f32(88, e);
+        if (![nslice, nrow, iform, nsam, labrec, labbyt, lenbyt].every(isInt)) continue;
+        if ([1, 3, -11, -12, -21, -22].indexOf(iform) < 0) continue;
+        if (nrow < 1 || nsam < 1 || nrow > 65536 || nsam > 65536 || labrec < 1 || lenbyt != nsam * 4) continue;
+        if (labbyt != labrec * lenbyt || labbyt > X.Sz()) continue;
+        be = e;
+        sOption(nsam + "x" + nrow + (nslice > 1 ? "x" + nslice : ""));
+        sOption(k ? "BE" : "LE");
+        break;
+    }
+    if (be === null) return result();
+    bDetected = true;
+    return result();
+}

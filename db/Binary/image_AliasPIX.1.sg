@@ -1,0 +1,24 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: Alias/Wavefront PIX: u16 width, height, x/y offset, bpp 24/8, then (count, B, G, R) runs; no magic: the runs must cover width*height exactly
+
+meta("image", "Alias PIX image (.PIX,.ALIAS)");
+
+function detect() {
+    var sz = X.Sz();
+    if (sz < 14) return result();
+    var w = X.U16(0, _BE), h = X.U16(2, _BE), bpp = X.U16(8, _BE);
+    if (!w || !h || w > 16384 || h > 16384 || (bpp != 24 && bpp != 8)) return result();
+    var step = bpp == 24 ? 4 : 2, need = w * h, p = 10, px = 0, n = 0;
+    // every scanline is run-length coded separately; runs never cross a line
+    while (px < need && p + step <= sz && n < 4000000) {
+        var c = X.U8(p);
+        if (!c) return result();
+        px += c; p += step; n++;
+    }
+    if (px != need || p != sz) return result();
+    sOption(w + "x" + h);
+    sOption(bpp, "", " bits");
+    bDetected = true;
+    return result();
+}

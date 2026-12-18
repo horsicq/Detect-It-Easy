@@ -1,0 +1,25 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: Palm OS bitmap (BitmapType v0-v3): no magic, row bytes / flags / pixel size / version must agree with the size
+
+meta("image", "Palm OS bitmap (.PALM)");
+
+function detect() {
+    var sz = X.Sz();
+    if (sz < 18) return result();
+    var w = X.U16(0, _BE), h = X.U16(2, _BE), rb = X.U16(4, _BE), fl = X.U16(6, _BE), ps = X.U8(8), v = X.U8(9);
+    if (!w || !h || w > 4096 || h > 4096 || v > 3 || (rb & 1)) return result();
+    var bpp = ps ? ps : 1;
+    if ([1, 2, 4, 8, 16].indexOf(bpp) < 0 || v == 0 && ps > 1) return result();
+    if (rb != Math.floor((w * bpp + 15) / 16) * 2) return result();
+    var comp = fl & 0x8000, hdr = v == 3 ? 24 : 16;
+    if (!comp && sz < hdr + rb * h) return result();
+    if (!comp && sz > hdr + rb * h + 1024 + 4096) return result();
+    if (comp && sz > hdr + rb * h + 1024 + 4096) return result();
+    if (comp && X.U8(v == 3 ? 13 : 12) > 2 && v >= 2) return result();
+    sOption(w + "x" + h);
+    sOption(bpp, "", " bpp");
+    sVersion = "v" + v;
+    bDetected = true;
+    return result();
+}

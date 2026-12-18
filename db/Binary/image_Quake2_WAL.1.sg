@@ -1,0 +1,24 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: Quake II miptex (.WAL): name[32], width, height, 4 mip offsets, anim name[32], flags, contents, value
+
+meta("image", "Quake II texture (.WAL)");
+
+function detect() {
+    if (X.Sz() < 100 + 4) return result();
+    var w = X.U32(32), h = X.U32(36);
+    if (!w || !h || w > 4096 || h > 4096 || (w & 7) || (h & 7)) return result();
+    var o0 = X.U32(40), o1 = X.U32(44), o2 = X.U32(48), o3 = X.U32(52), n = w * h;
+    if (o0 != 100 || o1 != o0 + n || o2 != o1 + n / 4 || o3 != o2 + n / 16 || X.Sz() < o3 + n / 64) return result();
+    // texture names are printable and NUL-padded
+    for (var i = 0; i < 32; i++) {
+        var c = X.U8(i);
+        if (!c) { if (!isAllZeroes(i, 32 - i)) return result(); break; }
+        if (c < 0x20 || c > 0x7E) return result();
+    }
+    sOption(w + "x" + h);
+    var nm = X.SA(0, 32).replace(/\0.*$/, "");
+    if (nm) sOption(nm);
+    bDetected = true;
+    return result();
+}

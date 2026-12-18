@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: https://openexr.com/en/latest/OpenEXRFileLayout.html
+
+meta("image", "OpenEXR (.EXR)");
+
+function detect() {
+    if (X.Sz() < 16 || !X.c("762F3101")) return result();
+    var ver = X.U8(4), fl = X.U8(5);
+    if (ver != 2 || (fl & 0xE1) || X.U16(6)) return result();
+    var w = 0, h = 0, comp = -1, p = 8;
+    // walk the first header's attributes: name\0 type\0 u32 size, value
+    for (var n = 0; n < 64 && p < X.Sz() - 8; n++) {
+        if (X.U8(p) == 0) break;
+        var an = X.SA(p, 32), ai = an.indexOf("\0"); if (ai >= 0) an = an.substring(0, ai);
+        if (!an.length || an.length > 31 && !(fl & 4)) break;
+        var q = p + an.length + 1, tn = X.SA(q, 32), ti = tn.indexOf("\0"); if (ti >= 0) tn = tn.substring(0, ti);
+        q += tn.length + 1;
+        var sz = X.U32(q); q += 4;
+        if (sz > X.Sz() - q) break;
+        if (an == "dataWindow" && sz == 16) { w = X.I32(q + 8) - X.I32(q) + 1; h = X.I32(q + 12) - X.I32(q + 4) + 1; }
+        if (an == "compression" && sz == 1) comp = X.U8(q);
+        p = q + sz;
+    }
+    if (w > 0 && h > 0) sOption(w + "x" + h);
+    var cn = ["none", "RLE", "ZIPS", "ZIP", "PIZ", "PXR24", "B44", "B44A", "DWAA", "DWAB", "HTJ2K256", "HTJ2K32"];
+    if (comp >= 0) sOption(comp < cn.length ? cn[comp] : "comp " + comp);
+    if (fl & 0x02) sOption("tiled");
+    if (fl & 0x08) sOption("deep");
+    if (fl & 0x10) sOption("multipart");
+    bDetected = true;
+    return result();
+}

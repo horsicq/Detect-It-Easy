@@ -1,0 +1,32 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: https://developers.google.com/speed/webp/docs/riff_container
+
+meta("image", "WebP (.WEBP)");
+
+function detect() {
+    if (X.Sz() < 20 || !X.c("'RIFF'........'WEBPVP8'")) return result();
+    var t = X.U8(15), w = 0, h = 0, k = "", f = 0;
+    if (t == 0x20) {
+        // VP8 key frame: 3-byte frame tag, start code 9D 01 2A, 14-bit sizes
+        if (X.Sz() < 30 || !X.c("9D012A", 23)) return result();
+        w = X.U16(26) & 0x3FFF; h = X.U16(28) & 0x3FFF; k = "lossy";
+    } else if (t == 0x4C) {
+        // VP8L: signature byte 2F, 14-bit width-1 / height-1
+        if (X.Sz() < 25 || X.U8(20) != 0x2F) return result();
+        var b = X.U32(21);
+        w = (b & 0x3FFF) + 1; h = ((b >>> 14) & 0x3FFF) + 1; k = "lossless";
+    } else if (t == 0x58) {
+        // VP8X: flags, 24-bit canvas width-1 / height-1
+        if (X.Sz() < 30 || X.U32(16) < 10) return result();
+        f = X.U8(20);
+        w = X.U24(24) + 1; h = X.U24(27) + 1; k = "extended";
+    } else return result();
+    sOption(w + "x" + h);
+    sOption(k);
+    if (f & 0x02) sOption("animated");
+    if (f & 0x10) sOption("alpha");
+    if (f & 0x20) sOption("ICC");
+    bDetected = true;
+    return result();
+}

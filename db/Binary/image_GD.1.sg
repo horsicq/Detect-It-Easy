@@ -1,0 +1,38 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: libgd gd_gd.c / gd_gd2.c (GD 2.x and GD2 file layouts)
+
+meta("image");
+
+function detect() {
+    if (X.Sz() < 18) return result();
+    if (X.c("'gd2'00")) {
+        var v = X.U16(4, _BE), w = X.U16(6, _BE), h = X.U16(8, _BE), cs = X.U16(10, _BE), fmt = X.U16(12, _BE);
+        if ((v != 1 && v != 2) || !w || !h || !cs || fmt < 1 || fmt > 4) return result();
+        sName = "GD2 image (.GD2)";
+        sOption(w + "x" + h);
+        sOption(fmt & 1 ? "raw" : "compressed");
+        if (fmt > 2) sOption("truecolor");
+        bDetected = true;
+        return result();
+    }
+    var sig = X.U16(0, _BE);
+    if (sig != 0xFFFF && sig != 0xFFFE) return result();
+    var w = X.U16(2, _BE), h = X.U16(4, _BE);
+    if (!w || !h) return result();
+    var tc = sig == 0xFFFE, hdr, px;
+    if (tc) {
+        if (X.U8(6) != 1) return result();
+        hdr = 7 + 4; px = 4;
+    } else {
+        if (X.U8(6) != 0 || X.U16(7, _BE) > 256) return result();
+        hdr = 7 + 2 + 4 + 256 * 4; px = 1;
+    }
+    // GD files are not compressed: header + pixels is the exact size
+    if (X.Sz() != hdr + w * h * px) return result();
+    sName = "GD image (.GD)";
+    sOption(w + "x" + h);
+    sOption(tc ? "truecolor" : "palette");
+    bDetected = true;
+    return result();
+}

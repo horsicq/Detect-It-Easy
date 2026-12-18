@@ -1,0 +1,125 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: http://fileformats.archiveteam.org/wiki/Atari_ST_graphics_formats , Deark modules (atari-img, degas, tinystuff, spectrum512)
+// Atari ST screen formats mostly have no magic: sizes, ST palette words (0..0FFF) and the packed-stream lengths must agree.
+
+meta("image", "Atari ST image");
+
+var aRes = ["320x200, 16 colours", "640x200, 4 colours", "640x400, mono"];
+
+// palette check; high resolution uses only the first entry, the others may hold garbage
+function stPalette(p, n, res) {
+    if (res == 2) n = 1;
+    for (var i = 0; i < n; i++) if (X.U16(p + i * 2, _BE) & 0xF000) return false;
+    return true;
+}
+
+// a zero-filled block is not a picture: at least one of the 16 palette entries must be set
+function stPaletteUsed(p) { return !isAllZeroes(p, 32); }
+
+// PackBits: decoded length of the stream at p, stops at want bytes; returns the end offset or -1
+function packBitsEnd(p, want) {
+    var n = 0, end = X.Sz();
+    while (n < want && p < end) {
+        var c = X.U8(p++);
+        if (c < 128) { n += c + 1; p += c + 1; }
+        else if (c > 128) { n += 257 - c; p++; }
+    }
+    return (n == want && p <= end) ? p : -1;
+}
+
+function isNEO(sz) {
+    if (sz != 32128 || X.U16(0, _BE) != 0 || X.U16(2, _BE) > 2 || !stPalette(4, 16, X.U16(2, _BE)) || !stPaletteUsed(4)) return false;
+    sName = "Atari ST NEOchrome image (.NEO)"; sOption(aRes[X.U16(2, _BE)]);
+    return true;
+}
+
+function isDegas(sz) {
+    var w0 = X.U16(0, _BE);
+    if ((sz != 32034 && sz != 32066) || w0 > 2 || !stPalette(2, 16, w0) || !stPaletteUsed(2)) return false;
+    if (sz == 32066) {
+        for (var i = 0; i < 4; i++) {
+            if (X.U16(32034 + i * 2, _BE) > 15 || X.U16(32042 + i * 2, _BE) > 15 || X.U16(32050 + i * 2, _BE) > 2) return false;
+        }
+    }
+    sName = "Atari ST DEGAS" + (sz == 32066 ? " Elite" : "") + " image (.PI" + (w0 + 1) + ")"; sOption(aRes[w0]);
+    return true;
+}
+
+function isDegasPacked(sz) {
+    var w0 = X.U16(0, _BE);
+    if (w0 < 0x8000 || w0 > 0x8002 || sz <= 34 + 32 || sz >= 34 + 32000 * 2 || !stPalette(2, 16, w0 - 0x8000)) return false;
+    var e = packBitsEnd(34, 32000);
+    if (e < 0 || (sz - e != 32 && sz - e != 0)) return false;
+    if (sz - e == 32) {
+        for (var i = 0; i < 4; i++) if (X.U16(e + 16 + i * 2, _BE) > 2) return false;
+    }
+    sName = "Atari ST DEGAS Elite compressed image (.PC" + (w0 - 0x7FFF) + ")"; sOption(aRes[w0 - 0x8000]);
+    return true;
+}
+
+function isCrackArt(sz) {
+    if (sz <= 8 || !X.c("'CA'") || X.U8(2) > 1 || X.U8(3) > 2) return false;
+    var r = X.U8(3), np = [16, 4, 0][r], p = 4 + np * 2;
+    if (!stPalette(4, np, 0)) return false;
+    if (X.U8(2) == 0) { if (sz != p + 32000) return false; }
+    else {
+        // escape byte, delta byte, offset word (1..32000)
+        if (sz < p + 4 || sz > p + 4 + 40000) return false;
+        var off = X.U16(p + 2, _BE);
+        if (!off || off > 32000) return false;
+    }
+    sName = "Atari ST Crack Art image (.CA" + (r + 1) + ")"; sOption(aRes[r]);
+    if (X.U8(2)) sOption("compressed");
+    return true;
+}
+
+function isSpectrum(sz) {
+    if (sz == 51104 && isAllZeroes(0, 160)) {
+        var bad = 0;
+        for (var i = 0; i < 9552; i++) if (X.U16(32000 + i * 2, _BE) & 0xF000) bad++;
+        if (bad * 20 > 9552 || isAllZeroes(32000, 9552 * 2)) return false;
+        sName = "Atari ST Spectrum 512 image (.SPU)"; sOption("320x199, 512 colours");
+        return true;
+    }
+    if (sz > 12 && X.c("'SP'0000")) {
+        var dl = X.U32(4, _BE), pl = X.U32(8, _BE);
+        if (!dl || !pl || 12 + dl + pl > sz || 12 + dl + pl + 1 < sz) return false;
+        sName = "Atari ST Spectrum 512 compressed image (.SPC)"; sOption("320x199, 512 colours");
+        return true;
+    }
+    return false;
+}
+
+function isTiny(sz) {
+    // Tiny Stuff: resolution (+3 with a 4-byte colour-animation block), palette, control-byte count, data-word count
+    if (sz <= 41 || X.U8(0) > 5) return false;
+    var r = X.U8(0), p = 1 + (r > 2 ? 4 : 0);
+    if (!stPalette(p, 16, r % 3)) return false;
+    p += 32;
+    var cc = X.U16(p, _BE), dc = X.U16(p + 2, _BE), tot = p + 4 + cc + dc * 2;
+    if (cc < 3 || cc > 10667 || !dc || dc > 16000 || tot > sz || sz - tot > 128) return false;
+    sName = "Atari ST Tiny Stuff image (.TN" + (r % 3 + 1) + ")"; sOption(aRes[r % 3]);
+    return true;
+}
+
+function isPhotoChrome(sz) {
+    if (sz <= 16 || sz >= 64000 || !X.c("014000C8")) return false;
+    sName = "Atari ST PhotoChrome image (.PCS)"; sOption("320x200");
+    return true;
+}
+
+function isDoodle(sz) {
+    // no header at all: the extension, the size and a picture-like (not random) byte distribution
+    if (sz != 32000 || !extIs("doo") || X.calculateEntropy(0, 32000) >= 7.2) return false;
+    sName = "Atari ST Doodle image (.DOO)"; sOption("640x400, mono");
+    return true;
+}
+
+function detect() {
+    var sz = X.Sz();
+    if (sz < 34) return result();
+    bDetected = isNEO(sz) || isDegas(sz) || isDegasPacked(sz) || isCrackArt(sz) || isSpectrum(sz) || isTiny(sz) ||
+        isPhotoChrome(sz) || isDoodle(sz);
+    return result();
+}

@@ -1,0 +1,27 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: ITU-T T.88 Annex D.4 (JBIG2 file header 974A42320D0A1A0A)
+
+meta("image", "JBIG2 image (.JB2,.JBIG2)");
+
+function detect() {
+    if (X.Sz() < 13 || !X.c("974A42320D0A1A0A")) return result();
+    var f = X.U8(8);
+    if (f & 0xF0) return result();
+    sOption(f & 1 ? "sequential" : "random-access");
+    if (!(f & 2)) {
+        var n = X.U32(9, _BE);
+        sOption(n, "pages:");
+        // page information segment of the first page (sequential organisation)
+        if ((f & 1) && X.Sz() > 13 + 11 + 8) {
+            var p = 13, st = X.U8(p + 4) & 0x3F;
+            if (st == 48) {
+                // no referred-to segments, 1-byte page association, u32 data length, then the page size
+                var q = p + 11;
+                if (!(X.U8(p + 5) >> 5) && !(X.U8(p + 4) & 0x40) && q + 8 <= X.Sz()) sOption(X.U32(q, _BE) + "x" + X.U32(q + 4, _BE));
+            }
+        }
+    }
+    bDetected = true;
+    return result();
+}

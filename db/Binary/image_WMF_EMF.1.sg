@@ -1,0 +1,38 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: [MS-WMF] 2.3.2 META_HEADER / META_PLACEABLE, [MS-EMF] 2.3.4.2 EMR_HEADER
+
+meta("image");
+
+function wmfHeader(p) {
+    var t = X.U16(p), hs = X.U16(p + 2), v = X.U16(p + 4);
+    return (t == 1 || t == 2) && hs == 9 && (v == 0x100 || v == 0x300) && X.U16(p + 16) == 0;
+}
+
+function detect() {
+    if (X.Sz() < 40) return result();
+    if (X.c("D7CDC69A0000")) {
+        if (!wmfHeader(22)) return result();
+        sName = "Windows MetaFile (.WMF)";
+        sVersion = "placeable";
+        var w = X.I16(10) - X.I16(6), h = X.I16(12) - X.I16(8), inch = X.U16(14);
+        if (w > 0 && h > 0) sOption(w + "x" + h);
+        if (inch) sOption(inch, "", " dpi");
+        bDetected = true;
+    } else if (wmfHeader(0) && X.U32(6) * 2 <= X.Sz() + 0x200 && X.U32(6) >= 9) {
+        // META_HEADER without the placeable prefix: also checks that the first record follows
+        var rs = X.U32(18), rf = X.U16(22);
+        if (rs < 3 || rs > X.U32(6)) return result();
+        sName = "Windows MetaFile (.WMF)";
+        bDetected = true;
+    } else if (X.c("01000000") && X.c("' EMF'00000100", 40)) {
+        var hs = X.U32(4);
+        if (hs < 88 || hs > X.Sz() || (hs & 3)) return result();
+        sName = "Windows Enhanced MetaFile (.EMF)";
+        var w = X.I32(16) - X.I32(8) + 1, h = X.I32(20) - X.I32(12) + 1;
+        if (w > 0 && h > 0) sOption(w + "x" + h);
+        sOption(X.U32(52), "records:");
+        bDetected = true;
+    }
+    return result();
+}

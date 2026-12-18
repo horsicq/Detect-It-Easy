@@ -1,0 +1,20 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: PC Paint / Pictor page format (.PIC): magic 1234h, FFh marker at +11, video mode, palette info
+
+meta("image", "PC Paint / Pictor image (.PIC)");
+
+function detect() {
+    if (X.Sz() < 17 || !X.c("3412") || X.U8(11) != 0xFF) return result();
+    var w = X.U16(2), h = X.U16(4), pi = X.U8(10), bits = pi & 0x0F, planes = (pi >> 4) + 1, mode = X.U8(12), et = X.U16(13), el = X.U16(15);
+    if (!w || !h || w > 4096 || h > 4096 || [1, 2, 4, 8].indexOf(bits) < 0 || planes > 4) return result();
+    if (17 + el + 2 > X.Sz()) return result();
+    // the image follows as a block count and RLE blocks
+    var nb = X.U16(17 + el);
+    if (!nb) return result();
+    sOption(w + "x" + h);
+    sOption(bits * planes, "", " bits");
+    if (mode >= 0x41 && mode <= 0x5A) sOption("mode " + String.fromCharCode(mode));
+    bDetected = true;
+    return result();
+}

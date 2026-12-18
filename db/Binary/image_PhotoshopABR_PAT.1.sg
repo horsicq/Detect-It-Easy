@@ -1,0 +1,36 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: Adobe Photoshop brushes (.ABR v1/2/6-10) and patterns (.PAT, 8BPT)
+
+meta("image");
+
+function detect() {
+    if (X.Sz() < 16) return result();
+    if (X.c("'8BPT'")) {
+        var v = X.U16(4, _BE), n = X.U32(6, _BE);
+        if (v != 1 || !n || n > 100000) return result();
+        sName = "Adobe Photoshop patterns (.PAT)";
+        sOption(n, "patterns:");
+        bDetected = true;
+        return result();
+    }
+    var v = X.U16(0, _BE);
+    if (v >= 6 && v <= 10) {
+        var sv = X.U16(2, _BE);
+        if ((sv != 1 && sv != 2) || !X.c("'8BIM'", 4)) return result();
+        var tag = X.SA(8, 4);
+        if (["samp", "patt", "desc", "phry"].indexOf(tag) < 0) return result();
+        sName = "Adobe Photoshop brushes (.ABR)";
+        sVersion = v + "." + sv;
+        bDetected = true;
+    } else if (v == 1 || v == 2) {
+        // count, then brushes: type (1 computed / 2 sampled), u32 size
+        var n = X.U16(2, _BE), t = X.U16(4, _BE), s = X.U32(6, _BE);
+        if (!n || n > 1000 || (t != 1 && t != 2) || s < 14 || s > X.Sz() - 10 || !extIs("abr")) return result();
+        sName = "Adobe Photoshop brushes (.ABR)";
+        sVersion = String(v);
+        sOption(n, "brushes:");
+        bDetected = true;
+    }
+    return result();
+}

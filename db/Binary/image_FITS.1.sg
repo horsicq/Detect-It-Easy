@@ -1,0 +1,29 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: FITS Standard 4.0, 4.4.1 (SIMPLE/BITPIX/NAXIS cards in 80-byte records)
+
+meta("image", "Flexible Image Transport System (.FITS,.FIT,.FTS)");
+
+function card(i) { return X.SA(i * 80, 80); }
+
+function detect() {
+    if (X.Sz() < 2880 || !X.c("'SIMPLE  = '")) return result();
+    var c0 = card(0);
+    if (c0.substring(29, 30) != "T" && c0.substring(29, 30) != "F") return result();
+    var bp = card(1), na = card(2);
+    if (bp.substring(0, 10) != "BITPIX  = " || na.substring(0, 10) != "NAXIS   = ") return result();
+    var bits = parseInt(bp.substring(10, 30), 10), axes = parseInt(na.substring(10, 30), 10);
+    if ([8, 16, 32, 64, -32, -64].indexOf(bits) < 0 || isNaN(axes) || axes < 0 || axes > 999) return result();
+    var dims = [];
+    for (var i = 0; i < axes && i < 3; i++) {
+        var c = card(3 + i);
+        if (c.substring(0, 5) != "NAXIS") break;
+        dims.push(parseInt(c.substring(10, 30), 10));
+    }
+    if (dims.length) sOption(dims.join("x"));
+    sOption(bits, "BITPIX:");
+    if (c0.substring(29, 30) == "F") sOption("non-conforming");
+    if (X.fSig(0, Math.min(X.Sz(), 0x8000), "'XTENSION= '") >= 0) sOption("extensions");
+    bDetected = true;
+    return result();
+}

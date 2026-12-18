@@ -1,0 +1,25 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: https://www.drdobbs.com/windows/the-flic-file-format/184408954 (Jim Kent), FLX/FLH/FLT variants
+
+meta("image", "Autodesk FLIC animation");
+
+function detect() {
+    if (X.Sz() < 128) return result();
+    var m = X.U16(4), names = { 0xAF11: "FLI", 0xAF12: "FLC", 0xAF44: "FLX", 0xAF30: "FLH", 0xAF31: "FLT" };
+    if (!names.hasOwnProperty(m)) return result();
+    var fr = X.U16(6), w = X.U16(8), h = X.U16(10), d = X.U16(12);
+    if (!w || !h || w > 8192 || h > 8192 || (d != 8 && d != 0 && d != 15 && d != 16 && d != 24)) return result();
+    // the first chunk is a prefix chunk (F100) or a frame chunk (F1FA); FLC files store its offset at 0x50
+    var p = 128;
+    if (m != 0xAF11 && X.U32(0x50) >= 128 && X.U32(0x50) < X.Sz()) p = X.U32(0x50);
+    if (p + 6 > X.Sz()) return result();
+    var ct = X.U16(p + 4);
+    if (ct != 0xF1FA && ct != 0xF100 && !(p == 128 && X.U16(132) == 0xF100)) return result();
+    sName = "Autodesk FLIC animation (." + names[m] + ")";
+    sOption(w + "x" + h);
+    sOption(fr, "frames:");
+    if (X.U32(0) > X.Sz()) sVersion = "truncated";
+    bDetected = true;
+    return result();
+}

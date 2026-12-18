@@ -1,0 +1,35 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: Apple Technical Note PT24 (MacPaint): 512-byte header (version 0/2/3 + 38 patterns), 720 PackBits rows of 72 bytes
+// No magic: the PackBits stream must decode to exactly 720 rows of 72 bytes.
+
+meta("image", "MacPaint image (.MAC,.PNTG)");
+
+function rowsAt(p) {
+    var end = X.Sz(), rows = 0, n = 0;
+    while (rows < 720 && p < end) {
+        var c = X.U8(p++);
+        if (c < 128) { n += c + 1; p += c + 1; }
+        else if (c > 128) { n += 257 - c; p++; }
+        if (n > 72) return -1;
+        if (n == 72) { rows++; n = 0; }
+    }
+    if (rows != 720 || p > end) return -1;
+    return p;
+}
+
+function detect() {
+    if (X.Sz() < 512 + 720 * 2) return result();
+    var base = 0, mb = false;
+    // optional MacBinary wrapper with file type PNTG
+    if (X.U8(0) == 0 && X.U8(1) >= 1 && X.U8(1) <= 63 && X.c("'PNTG'", 65)) { base = 128; mb = true; }
+    var ver = X.U32(base, _BE);
+    if (ver != 0 && ver != 2 && ver != 3) return result();
+    if (ver == 0 && !isAllZeroes(base + 4, 304)) return result();
+    var e = rowsAt(base + 512);
+    if (e < 0 || X.Sz() - e > 1024) return result();
+    sOption("576x720");
+    if (mb) sOption("MacBinary");
+    bDetected = true;
+    return result();
+}

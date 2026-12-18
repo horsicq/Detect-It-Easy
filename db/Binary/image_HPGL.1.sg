@@ -1,0 +1,23 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: HP-GL/2 Reference Guide (IN, DF, BP, SP, PU, PD instructions)
+
+meta("image", "HP-GL plot (.PLT,.HPGL)");
+
+function detect() {
+    if (X.Sz() < 8) return result();
+    var p = 0;
+    // optional PCL/RTL prefix: ESC E, ESC %-12345X, ESC %0B / ESC %1B, ESC .( etc.
+    for (var n = 0; n < 8 && X.U8(p) == 0x1B && p < 64; n++) {
+        var e = p + 1;
+        while (e < p + 24 && e < X.Sz()) { var c = X.U8(e++); if (c >= 0x40 && c <= 0x5A && e > p + 2 || c == 0x3A) break; }
+        p = e;
+    }
+    while (p < X.Sz() && (X.U8(p) == 0x20 || X.U8(p) == 0x0A || X.U8(p) == 0x0D)) p++;
+    var t = X.SA(p, Math.min(256, X.Sz() - p));
+    if (!/^(IN|DF|BP|PS|RO)\s*[;\d]/.test(t)) return result();
+    var body = X.SA(p, Math.min(0x2000, X.Sz() - p));
+    if (!/(^|[;\s])(PU|PD|PA|SP)[\d;\-\s]/.test(body)) return result();
+    bDetected = true;
+    return result();
+}

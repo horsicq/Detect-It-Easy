@@ -1,0 +1,46 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: ITU-T T.87 (JPEG-LS, SOF55 = FFF7, LSE = FFF8), CIPA DC-007 (Multi-Picture Format, APP2 "MPF")
+
+meta("image");
+
+// the JPEG object has no db/read helpers (sOption, _BE)
+function opt(a, pre) { sOptions = sOptions.append((pre ? pre : "") + a); }
+
+function detect() {
+    var p = 2, sz = X.Sz(), ls = false, lsw = 0, lsh = 0, lsc = 0, lsb = 0, mpf = -1;
+    for (var n = 0; n < 64 && p + 4 <= sz; n++) {
+        if (X.U8(p) != 0xFF) break;
+        var m = X.U8(p + 1);
+        if (m == 0xFF) { p++; continue; }
+        if (m == 0xD8 || (m >= 0xD0 && m <= 0xD7) || m == 0x01) { p += 2; continue; }
+        if (m == 0xDA || m == 0xD9) break;
+        var l = X.U16(p + 2, true);
+        if (l < 2) break;
+        if (m == 0xF7 && l >= 11) {
+            ls = true; lsb = X.U8(p + 4); lsh = X.U16(p + 5, true); lsw = X.U16(p + 7, true); lsc = X.U8(p + 9);
+        }
+        if (m == 0xE2 && l >= 8 && X.c("'MPF'00", p + 4)) mpf = p + 8;
+        p += 2 + l;
+    }
+    if (ls) {
+        sName = "JPEG-LS (.JLS)";
+        opt(lsw + "x" + lsh);
+        opt(lsc + " comp");
+        opt(lsb + " bits");
+        bDetected = true;
+        result();
+    }
+    if (mpf > 0) {
+        // MP Index IFD: TIFF header, then tag B001 = number of images
+        var be = X.c("4D4D002A", mpf), ifd = mpf + X.U32(mpf + 4, be), cnt = X.U16(ifd, be), imgs = 0;
+        for (var i = 0; i < cnt && i < 32; i++) {
+            var e = ifd + 2 + i * 12;
+            if (X.U16(e, be) == 0xB001) imgs = X.U32(e + 8, be);
+        }
+        sName = "Multi-Picture Object (.MPO)";
+        if (imgs) opt(imgs, "images:");
+        bDetected = true;
+    }
+    return result();
+}

@@ -1,0 +1,92 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: https://netpbm.sourceforge.net/doc/ (pbm, pgm, ppm, pam, pfm); xv thumbnail "P7 332"
+
+meta("image", "Netpbm");
+
+var pnmPos = 0;
+
+function pnmSkip() {
+    // whitespace and comments between header fields
+    for (var n = 0; n < 64 && pnmPos < X.Sz(); n++) {
+        var c = X.U8(pnmPos);
+        if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) { pnmPos++; continue; }
+        if (c == 0x23) {
+            var e = X.fSig(pnmPos, Math.min(X.Sz() - pnmPos, 0x400), "0A");
+            if (e < 0) return false;
+            pnmPos = e + 1; continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+function pnmNum(maxLen) {
+    if (!pnmSkip()) return -1;
+    var v = 0, n = 0;
+    while (pnmPos < X.Sz() && n < maxLen) {
+        var c = X.U8(pnmPos);
+        if (c < 0x30 || c > 0x39) break;
+        v = v * 10 + c - 0x30; pnmPos++; n++;
+    }
+    if (!n || n >= maxLen) return -1;
+    var t = pnmPos < X.Sz() ? X.U8(pnmPos) : 0x0A;
+    if (t != 0x20 && t != 0x09 && t != 0x0A && t != 0x0D && t != 0x23) return -1;
+    return v;
+}
+
+function detect() {
+    if (X.Sz() < 8 || X.U8(0) != 0x50) return result();
+    var k = String.fromCharCode(X.U8(1)), sep = X.U8(2);
+    if (sep != 0x20 && sep != 0x09 && sep != 0x0A && sep != 0x0D) return result();
+    var names = {
+        "1": "Portable BitMap (.PBM)", "2": "Portable GrayMap (.PGM)", "3": "Portable PixMap (.PPM)",
+        "4": "Portable BitMap (.PBM)", "5": "Portable GrayMap (.PGM)", "6": "Portable PixMap (.PPM)",
+        "F": "Portable FloatMap (.PFM)", "f": "Portable FloatMap (.PFM)",
+        "H": "Portable HalfFloatMap (.PHM)", "h": "Portable HalfFloatMap (.PHM)"
+    };
+    if (k == "7") {
+        if (X.c("'P7 332'0A")) {
+            sName = "xv thumbnail (.P7)";
+            pnmPos = 7;
+            var w = pnmNum(6), h = pnmNum(6), m = pnmNum(4);
+            if (w <= 0 || h <= 0 || m != 255) return result();
+            sOption(w + "x" + h);
+            bDetected = true;
+            return result();
+        }
+        // PAM: P7 followed by WIDTH/HEIGHT/DEPTH/MAXVAL/TUPLTYPE lines and ENDHDR
+        var e = X.fSig(3, Math.min(X.Sz() - 3, 0x800), "'ENDHDR'");
+        if (e < 0) return result();
+        var hdr = X.SA(3, e - 3), mw = hdr.match(/(^|\n)WIDTH\s+(\d+)/), mh = hdr.match(/(^|\n)HEIGHT\s+(\d+)/);
+        if (!mw || !mh) return result();
+        var md = hdr.match(/(^|\n)DEPTH\s+(\d+)/), mt = hdr.match(/(^|\n)TUPLTYPE\s+(\S+)/);
+        sName = "Portable Arbitrary Map (.PAM)";
+        sOption(mw[2] + "x" + mh[2]);
+        if (mt) sOption(mt[2]);
+        else if (md) sOption(md[2], "depth:");
+        bDetected = true;
+        return result();
+    }
+    if (!names.hasOwnProperty(k)) return result();
+    pnmPos = 2;
+    var w = pnmNum(6), h = pnmNum(6);
+    if (w <= 0 || h <= 0) {
+        // binary P4/P5/P6 with a broken header (the former graphics.1.sg accepted "P4|P5|P6" + LF)
+        if ((k == "4" || k == "5" || k == "6") && sep == 0x0A) {
+            sName = names[k]; sVersion = "malformed"; bDetected = true;
+        }
+        return result();
+    }
+    sName = names[k];
+    sOption(w + "x" + h);
+    if (k == "1" || k == "2" || k == "3") sOption("ASCII");
+    if (k != "1" && k != "4" && k != "F" && k != "f" && k != "H" && k != "h") {
+        var m = pnmNum(6);
+        if (m <= 0 || m > 65535) return result();
+        sOption(m, "maxval:");
+    }
+    if (k == "F" || k == "H") sOption("RGB");
+    bDetected = true;
+    return result();
+}

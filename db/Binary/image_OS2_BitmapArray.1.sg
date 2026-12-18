@@ -1,0 +1,27 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: OS/2 Presentation Manager bitmap array (BITMAPARRAYFILEHEADER: 'BA', size, next, cx/cy display, then BM/CI/IC/PT/CP)
+
+meta("image", "OS/2 bitmap array (.BMP,.ICO,.PTR)");
+
+function detect() {
+    if (X.Sz() < 14 + 26 || !X.c("'BA'")) return result();
+    var hs = X.U32(2);
+    if (hs != 0x28 && hs != 0x5C && hs != 0x1A) return result();
+    var n = 0, p = 0, kinds = [];
+    for (var i = 0; i < 64; i++) {
+        if (!X.c("'BA'", p)) return result();
+        var t = X.SA(p + 14, 2);
+        if (["BM", "CI", "IC", "PT", "CP"].indexOf(t) < 0) return result();
+        if (kinds.indexOf(t) < 0) kinds.push(t);
+        n++;
+        var nx = X.U32(p + 6);
+        if (!nx) break;
+        if (nx <= p || nx + 14 + 26 > X.Sz()) return result();
+        p = nx;
+    }
+    sOption(n, "images:");
+    sOption(kinds.join("/"));
+    bDetected = true;
+    return result();
+}

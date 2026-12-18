@@ -1,0 +1,41 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+// doc-ref: https://psx-spx.consoledev.net/cdromfileformats/#cdrom-file-video-tim-textures ; TIM2: PS2 TIM2 header (TIM2, version, alignment, picture count)
+
+meta("image");
+
+function detect() {
+    if (X.Sz() < 20) return result();
+    if (X.c("'TIM2'")) {
+        var v = X.U8(4), a = X.U8(5), n = X.U16(6);
+        if ((v != 3 && v != 4) || a > 1 || !n || n > 4096) return result();
+        var p = a ? 128 : 16;
+        if (p + 48 > X.Sz()) return result();
+        var tot = X.U32(p), hs = X.U16(p + 12), w = X.U16(p + 20), h = X.U16(p + 22), it = X.U8(p + 19);
+        if (tot < hs || hs < 48 || !w || !h || it < 1 || it > 6) return result();
+        sName = "Sony PlayStation 2 TIM2 image (.TM2)";
+        sOption(w + "x" + h);
+        sOption(["", "16 bpp", "24 bpp", "32 bpp", "4 bpp", "8 bpp", ""][it]);
+        if (n > 1) sOption(n, "pictures:");
+        bDetected = true;
+        return result();
+    }
+    if (!X.c("10000000")) return result();
+    var f = X.U32(4);
+    if ((f & ~0x0B) || (f & 3) == 3 && (f & 8) || X.U16(4 + 2)) return result();
+    var bpp = f & 3, p = 8;
+    if (f & 8) {
+        // CLUT block: length, x, y, w, h, entries
+        var cl = X.U32(p), cw = X.U16(p + 8), ch = X.U16(p + 10);
+        if (cl != 12 + cw * ch * 2 || !cw || !ch || p + cl > X.Sz()) return result();
+        p += cl;
+    } else if (bpp < 2) return result();
+    var il = X.U32(p), ww = X.U16(p + 8), h = X.U16(p + 10);
+    if (il != 12 + ww * h * 2 || !ww || !h || p + il > X.Sz()) return result();
+    var w = [ww * 4, ww * 2, ww, Math.floor(ww * 2 / 3)][bpp];
+    sName = "Sony PlayStation TIM image (.TIM)";
+    sOption(w + "x" + h);
+    sOption([4, 8, 16, 24][bpp], "", " bpp");
+    bDetected = true;
+    return result();
+}
