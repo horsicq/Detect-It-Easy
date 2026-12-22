@@ -3,12 +3,14 @@
 // GitHub: https://github.com/DosX-dev
 // Website: https://dosx.su
 // Telegram: @DosX_dev
-// Updated by: sophiedacat
+// Updated by: sophiedacat, Alen112514
 
 // https://github.com/ac3ss0r/obfusheader.h
 meta("protection", "obfusheader.h");
 
 function detect() {
+    if (PE.isNet()) return; // Native code only
+
     const rdataSection = PE.section[".rdata"];
     if (rdataSection) {
         const decoyMessageOffset = PE.findSignature(rdataSection.FileOffset, rdataSection.FileSize, "'Stop reversing the binary'");
@@ -32,42 +34,45 @@ function detect() {
 
     const hasFakeSigns = PE.section[".enigma1"] && PE.section[".vmp0"] && PE.section[".xtls"];
 
-    const textSection = PE.section[".text"];
-    if (textSection) {
-        const predA = PE.findSignature(textSection.FileOffset, textSection.FileSize, "0F95C00F94C000C8");
-        if (predA !== -1) {
-            const predB = PE.findSignature(textSection.FileOffset, textSection.FileSize, "0F92C00F92C820C8");
-            if (predB !== -1 && Math.abs(predA - predB) < 0x400) {
-                sOptions = sOptions.append("opaque preds");
-                bDetected = true;
-            }
-        }
+    const textSection = PE.section[".text"],
+        linkerVersion = PE.getMajorLinkerVersion();
 
-        const retA = PE.findSignature(textSection.FileOffset, textSection.FileSize, "E8......3D......0074..EB..C3");
-        if (retA !== -1) {
-            const retB = PE.findSignature(retA + 1, textSection.FileOffset + textSection.FileSize - retA - 1, "E8......3D......0074..EB..C3");
-            if (retB !== -1) {
-                sOptions = sOptions.append("return mutation");
-                bDetected = true;
-            }
-        }
+    // The header needs a C++14 compiler: linker 14.x (MSVC, LLD) or 2.x (GNU ld)
+    if (textSection && (linkerVersion === 14 || linkerVersion === 2)) {
+        // Constants and strings are different in every build, this code is not.
+        // No wildcards: they make the search of a large section many times slower.
+        const codeSignatures = PE.is64() ? [
+            ["indirect branch", "4831C0740100"], // GCC, Clang: xor rax, rax; jz $+3; db 0
+            ["indirect branch", "4831C00F840100000000"], // Clang -O0: the same with a near jump
+            ["opaque preds", "D10F92C0410F97C04123C0C3"], // MSVC: return (a < b) & (b < a)
+            ["opaque preds", "8B442404390424730AC744240C01000000EB08C744240C000000008B042439442404730AC744240801000000EB08C7442408000000008B4424088B4C240C23C8"] // MSVC /Od: the same
+        ] : [
+            ["indirect branch", "31C0740100"], // GCC, Clang: xor eax, eax; jz $+3; db 0
+            ["indirect branch", "31C00F840100000000"], // Clang -O0: the same with a near jump
+            ["indirect branch", "33C0740100"], // MSVC, header 1.x
+            ["indirect branch", "509C33C07401CC9D58"] // MSVC: push eax; pushfd; xor eax, eax; jz $+3; int3; popfd; pop eax
+        ];
 
-        const forA = PE.findSignature(textSection.FileOffset, textSection.FileSize, "83F8017D..E8......FF83F8017C");
-        if (forA !== -1) {
-            const forB = PE.findSignature(forA + 1, textSection.FileOffset + textSection.FileSize - forA - 1, "83F8017D..E8......FF83F8017C");
-            if (forB !== -1) {
-                sOptions = sOptions.append("for mutation");
+        // The program's own code usually comes before the libraries
+        const searchSize = Math.min(textSection.FileSize, 0x1000000);
+
+        for (var i = 0; i < codeSignatures.length; i++) {
+            if (PE.isSignaturePresent(textSection.FileOffset, searchSize, codeSignatures[i][1])) {
+                sOptions = sOptions.append(codeSignatures[i][0]);
                 bDetected = true;
+                break;
             }
         }
     }
 
-    if (hasFakeSigns && bDetected) {
+    if (hasFakeSigns) {
         sOptions = sOptions.append("fake signs");
-        var fakeProtectors = ["Enigma", "SecuROM", "Denuvo", "Themida/Winlicense"];
+        bDetected = true;
+        var fakeProtectors = ["Enigma", "Enigma Virtual Box", "SecuROM", "Themida/Winlicense"];
         for (var i = 0; i < fakeProtectors.length; i++) {
             _removeResult("protector", fakeProtectors[i]);
         }
+        _removeResult("protection", "Denuvo");
     }
 
     sLang = "C++";
