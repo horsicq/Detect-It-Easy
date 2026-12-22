@@ -1,0 +1,95 @@
+// Detect It Easy: detection rule file
+// Author: Alen112514
+
+// https://bun.com/docs/compiler/executables
+// https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/exe_format/pe.rs
+// https://github.com/oven-sh/bun/blob/bun-v1.2.18/src/StandaloneModuleGraph.zig
+meta("packer", "Bun");
+
+function detect() {
+    if (!PE.isNet() && !PE.isDll() && !PE.isDriver()) {
+        // "bun build --compile" adds the bundled program to a copy of the Bun runtime as a
+        // section named ".bun", or as ".bundata" and ".buncode" sections with --aot.
+        const isAot = hasBunSection(".bundata");
+
+        if (isAot || hasBunSection(".bun") || hasBunOverlay()) {
+            sVersion = getBunVersion();
+            if (isAot) sOptions = "AOT";
+            bDetected = true;
+        }
+    }
+
+    sLang = "JavaScript";
+
+    return result();
+}
+
+/**
+ * Checks a section written by Bun 1.2.19 or later. It starts with the length of the
+ * program data, a 32-bit number up to Bun 1.3.3 and a 64-bit number since Bun 1.3.4.
+ *
+ * @param {string} sectionName - Name of the section to check.
+ * @returns {boolean} True when the length leads to the end of the program data.
+ */
+function hasBunSection(sectionName) {
+    const sectionNumber = PE.getSectionNumber(sectionName);
+
+    if (sectionNumber === -1) return false;
+
+    const sectionOffset = PE.getSectionFileOffset(sectionNumber),
+        dataLength = PE.readDword(sectionOffset);
+
+    return isBunDataEnd(sectionOffset + 8 + dataLength) ||
+        isBunDataEnd(sectionOffset + 4 + dataLength);
+}
+
+/**
+ * Checks for the program data that Bun 1.2.18 and earlier append to the runtime.
+ * The last 8 bytes of such a file hold the size of the file itself.
+ *
+ * @returns {boolean} True when the program data ends right before that number.
+ */
+function hasBunOverlay() {
+    const fileSize = PE.getSize();
+
+    return PE.isOverlayPresent() &&
+        PE.readDword(fileSize - 8) === fileSize &&
+        isBunDataEnd(fileSize - 8);
+}
+
+/**
+ * Checks for the trailer "\n---- Bun! ----\n", the last 16 bytes of the program data.
+ * The plain Bun runtime contains the same text, so the trailer only counts in this place.
+ *
+ * @param {number} endOffset - File offset at which the program data should end.
+ * @returns {boolean} True when the trailer is there.
+ */
+function isBunDataEnd(endOffset) {
+    return endOffset >= 16 && endOffset <= PE.getSize() &&
+        PE.compare("0A'---- Bun! ----'0A", endOffset - 16);
+}
+
+/**
+ * Reads the version of the Bun runtime from the release URL that it keeps in .rdata,
+ * such as ".../releases/download/bun-v1.5.0/bun-windows-x64.zip".
+ *
+ * @returns {string} Version such as "1.5.0", or an empty string when it is not found.
+ */
+function getBunVersion() {
+    const urlPrefix = "releases/download/bun-v",
+        numberOfSections = PE.getNumberOfSections();
+    var urlOffset = -1;
+
+    // A runtime built with --trim or --aot has several .rdata sections.
+    for (var i = 0; i < numberOfSections && urlOffset === -1; i++) {
+        if (PE.getSectionName(i) === ".rdata") {
+            urlOffset = PE.findString(PE.getSectionFileOffset(i), PE.getSectionFileSize(i), urlPrefix);
+        }
+    }
+
+    if (urlOffset === -1) return "";
+
+    const versionMatch = PE.getString(urlOffset + urlPrefix.length, 16).match(/^\d+\.\d+\.\d+/);
+
+    return versionMatch ? versionMatch[0] : "";
+}
