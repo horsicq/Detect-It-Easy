@@ -1,0 +1,29 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// EBT e-book page (companion of the DBX1 encrypted container): a 32-byte
+// opaque block (integrity tag), then a zlib stream to the end of the file
+// holding SWF tags. The header file h.ebt starts with "YBD", version 2, a zero
+// dword and the same 32-byte block; its zlib stream holds an uncompressed SWF
+// ("FWS") with the fonts. Pages have no magic, so they need the .ebt suffix.
+meta("format", "EBT e-book (zlib SWF)");
+
+function isZlib(nOffset) {
+    var nCmf = Binary.readByte(nOffset);
+    var nFlg = Binary.readByte(nOffset + 1);
+    return (nCmf == 0x78) && (((nCmf << 8) | nFlg) % 31 == 0) && !(nFlg & 0x20);
+}
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 48 && Binary.compare("'YBD'02 00000000", 0) && isZlib(40)) {
+        sVersion = "2";
+        sOptions = "header, not encrypted";
+        bDetected = true;
+    } else if (nSize >= 40 && Binary.getFileSuffix().toLowerCase() == "ebt" && isZlib(32)) {
+        sOptions = "page, not encrypted";
+        bDetected = true;
+    }
+
+    return result();
+}

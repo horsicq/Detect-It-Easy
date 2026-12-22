@@ -1,0 +1,24 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// DBX1 encrypted container (e-book package files docSrc.xml, rights.v1, h.ucs):
+// "DBX1", an 8-byte key/seal identifier (the same bytes that seal.v1 stores as
+// 16 hex characters), then ciphertext to the end of the file. The body is not
+// block-aligned (stream mode) and has no readable header of its own.
+meta("format", "DBX1 encrypted container");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 16 && Binary.compare("'DBX1'", 0) && (Binary.readDword(4) != 0 || Binary.readDword(8) != 0)) {
+        if (nSize >= 512 && Binary.calculateEntropy(12, Math.min(nSize - 12, 4096)) < 7.5) return result();
+        var sKey = "";
+        for (var i = 4; i < 12; i++) {
+            var nByte = Binary.readByte(i);
+            sKey += (nByte < 16 ? "0" : "") + nByte.toString(16);
+        }
+        sOptions = "encrypted, key " + sKey;
+        bDetected = true;
+    }
+
+    return result();
+}
