@@ -27,6 +27,7 @@ function detect() {
 /**
  * Checks a section written by Bun 1.2.19 or later. It starts with the length of the
  * program data, a 32-bit number up to Bun 1.3.3 and a 64-bit number since Bun 1.3.4.
+ * With --aot the data starts in the first ".bundata" section and ends in the last one.
  *
  * @param {string} sectionName - Name of the section to check.
  * @returns {boolean} True when the length leads to the end of the program data.
@@ -36,10 +37,12 @@ function hasBunSection(sectionName) {
 
     if (sectionNumber === -1) return false;
 
-    const sectionOffset = PE.getSectionFileOffset(sectionNumber);
+    const sectionOffset = PE.getSectionFileOffset(sectionNumber),
+        lastSection = PE.section[sectionName],
+        maxOffset = lastSection.FileOffset + lastSection.FileSize;
 
-    return isBunDataEnd(sectionOffset + 8 + PE.readQword(sectionOffset)) ||
-        isBunDataEnd(sectionOffset + 4 + PE.readDword(sectionOffset));
+    return isBunDataEnd(sectionOffset + 8 + PE.readQword(sectionOffset), maxOffset) ||
+        isBunDataEnd(sectionOffset + 4 + PE.readDword(sectionOffset), maxOffset);
 }
 
 /**
@@ -53,7 +56,7 @@ function hasBunOverlay() {
 
     return PE.isOverlayPresent() &&
         PE.readQword(fileSize - 8) === fileSize &&
-        isBunDataEnd(fileSize - 8);
+        isBunDataEnd(fileSize - 8, fileSize);
 }
 
 /**
@@ -61,10 +64,11 @@ function hasBunOverlay() {
  * The plain Bun runtime contains the same text, so the trailer only counts in this place.
  *
  * @param {number} endOffset - File offset at which the program data should end.
+ * @param {number} maxOffset - File offset that the program data must not exceed.
  * @returns {boolean} True when the trailer is there.
  */
-function isBunDataEnd(endOffset) {
-    return endOffset >= 16 && endOffset <= PE.getSize() &&
+function isBunDataEnd(endOffset, maxOffset) {
+    return endOffset >= 16 && endOffset <= maxOffset &&
         PE.compare("0A'---- Bun! ----'0A", endOffset - 16);
 }
 
