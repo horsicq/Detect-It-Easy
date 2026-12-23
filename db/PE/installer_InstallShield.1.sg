@@ -101,5 +101,42 @@ function detect() {
         }
     }
 
+    // InstallShield Java Edition launcher (xxfclib installer/installshield_java):
+    // overlay records (NUL-terminated printable name, u32 0, u32 size, data),
+    // the first name "isj..."; the chain ends at a u32 trailer = overlay offset.
+    var nJava = isJavaEdition();
+    if (nJava > 0) {
+        sOptions = sOptions ? sOptions + ", Java Edition" : "Java Edition";
+        sOptions += ", " + nJava + " files";
+        bDetected = true;
+    }
+
     return result();
+}
+
+function isJavaEdition() {
+    if (!PE.isOverlayPresent()) return 0;
+    var nOverlay = PE.getOverlayOffset();
+    var nTotal = PE.getSize();
+    if (nOverlay <= 0 || nTotal - nOverlay < 14 || PE.readDword(nTotal - 4) != nOverlay || !PE.compare("'isj'", nOverlay)) return 0;
+    var nEnd = nTotal - 4;
+    var nAt = nOverlay;
+    var nFiles = 0;
+    while (nAt < nEnd) {
+        if (nFiles >= 4096 || nEnd - nAt < 10) return 0;
+        var i = 0;
+        var c = PE.readByte(nAt);
+        while (c != 0) {
+            if (c < 0x20 || c > 0x7E || i >= 255 || nAt + i + 1 >= nEnd) return 0;
+            i++;
+            c = PE.readByte(nAt + i);
+        }
+        if (i == 0 || nAt + i + 9 > nEnd || PE.readDword(nAt + i + 1) != 0) return 0;
+        var nData = nAt + i + 9;
+        var nFileSize = PE.readDword(nAt + i + 5);
+        if (nFileSize > nEnd - nData) return 0;
+        nAt = nData + nFileSize;
+        nFiles++;
+    }
+    return nAt == nEnd ? nFiles : 0;
 }
