@@ -1,0 +1,33 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// AlphaControls skin package (.asz; also renamed to N.bin), xxfclib
+// archive/alphaskin_asz: "ASzf", u32 member count, then per member u32 name
+// length (1..1024), the name (no NUL, no control bytes), u32 unpacked size and
+// a zlib stream. The packed length is not stored, so only the first member
+// head is checked here.
+meta("archive", "AlphaControls skin package (ASZ)");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 8 + 4 + 1 + 4 + 6 && Binary.compare("'ASzf'")) {
+        var nCount = Binary.readDword(4);
+        var nName = Binary.readDword(8);
+        if (nCount >= 1 && nCount <= Math.floor((nSize - 8) / 15) && nName >= 1 && nName <= 1024 && 12 + nName + 4 + 6 <= nSize) {
+            var bValid = true;
+            for (var i = 0; i < nName && bValid; i++) {
+                var c = Binary.readByte(12 + i);
+                bValid = c >= 0x20 && c != 0x7F;
+            }
+            var nZ = 12 + nName + 4;
+            var nCmf = Binary.readByte(nZ);
+            var nFlg = Binary.readByte(nZ + 1);
+            if (bValid && nCmf == 0x78 && !(nFlg & 0x20) && ((nCmf << 8) | nFlg) % 31 == 0) {
+                sOptions = nCount + " files";
+                bDetected = true;
+            }
+        }
+    }
+
+    return result();
+}

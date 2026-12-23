@@ -1,0 +1,28 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// FlexCompress (FXC) archive, ZIP-shaped generation, xxfclib archive/fxc:
+// ZIP records under other signatures (local 61 5C 04 05, central 61 5C 02 03,
+// end 41 41 05 06). The end record closes the file (no comment, disk numbers
+// 0), its two entry counts agree and the directory ends at the end record.
+// Flag bit 0 of a central entry marks an encrypted member.
+meta("archive", "FlexCompress archive (FXC)");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 30 + 46 + 22 && Binary.compare("615C0405") && Binary.compare("41410506 0000 0000", nSize - 22) && Binary.readWord(nSize - 2) == 0) {
+        var nCount = Binary.readWord(nSize - 12);
+        var nDirSize = Binary.readDword(nSize - 10);
+        var nDirAt = Binary.readDword(nSize - 6);
+        if (nCount >= 1 && nCount == Binary.readWord(nSize - 14) && nCount * 47 <= nDirSize && nDirAt + nDirSize == nSize - 22 &&
+            Binary.compare("615C0203", nDirAt)) {
+            sOptions = nCount + " files";
+            if (Binary.readWord(nDirAt + 8) & 1) {
+                sOptions += ", encrypted";
+            }
+            bDetected = true;
+        }
+    }
+
+    return result();
+}

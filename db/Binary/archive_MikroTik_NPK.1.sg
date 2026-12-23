@@ -1,0 +1,44 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// MikroTik RouterOS package (.npk), xxfclib archive/mikrotik_npk: u32
+// 0xBAD0F11E, u32 size of the parts that follow, then parts (u16 type, u32
+// length, data) that end exactly at 8 + size. Part 1 or 18 is the package
+// header: a 16-byte NUL-padded name, then revision, build letter, minor and
+// major version bytes.
+meta("archive", "MikroTik RouterOS package (NPK)");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 14 && Binary.compare("1EF1D0BA")) {
+        var nEnd = 8 + Binary.readDword(4);
+        if (nEnd >= 14 && nEnd <= nSize) {
+            var nAt = 8;
+            var nParts = 0;
+            var sName = "";
+            var sVer = "";
+            while (nEnd - nAt >= 6 && nParts < 100000) {
+                var nType = Binary.readWord(nAt);
+                var nLength = Binary.readDword(nAt + 2);
+                if (nLength > nEnd - nAt - 6) {
+                    break;
+                }
+                if ((nType == 1 || nType == 18) && sName == "" && nLength >= 20) {
+                    sName = Binary.getString(nAt + 6, 16);
+                    sVer = Binary.readByte(nAt + 25) + "." + Binary.readByte(nAt + 24) + "." + Binary.readByte(nAt + 22);
+                }
+                nAt += 6 + nLength;
+                nParts++;
+            }
+            if (nAt == nEnd && nParts > 0) {
+                if (sVer != "") {
+                    sVersion = sVer;
+                }
+                sOptions = (sName != "" ? sName + ", " : "") + nParts + " parts";
+                bDetected = true;
+            }
+        }
+    }
+
+    return result();
+}

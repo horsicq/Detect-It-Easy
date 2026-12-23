@@ -1,0 +1,29 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// Sygic Drive resource package (.pak: maps, images, voices, vat), xxfclib
+// archive/sygic_pak: "1kap", u16 entry count, then per entry u16 name length
+// in UTF-16 units (NUL included), the UTF-16LE name, "sffo", u32 offset,
+// u32 size; the data is stored after the directory.
+meta("archive", "Sygic Drive resource package");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 24 && Binary.compare("'1kap'")) {
+        var nCount = Binary.readWord(4);
+        var nUnits = Binary.readWord(6);
+        if (nCount >= 1 && nUnits >= 2 && nUnits <= 512 && Binary.readByte(8) >= 0x20 && Binary.readByte(9) == 0) {
+            var nTag = 8 + nUnits * 2;
+            if (nTag + 12 <= nSize && Binary.readWord(nTag - 2) == 0 && Binary.compare("'sffo'", nTag)) {
+                var nOffset = Binary.readDword(nTag + 4);
+                var nLength = Binary.readDword(nTag + 8);
+                if (nOffset <= nSize && nLength <= nSize - nOffset) {
+                    sOptions = nCount + " files";
+                    bDetected = true;
+                }
+            }
+        }
+    }
+
+    return result();
+}

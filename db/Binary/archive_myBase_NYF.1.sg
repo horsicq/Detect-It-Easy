@@ -1,0 +1,31 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// myBase / WinNyfLauncher database (.nyf, wjjsoft SSG storage), xxfclib
+// archive/nyf: "uT1" 01, u32 data offset 0x80 at 5, u32 index offset at 9
+// (= data offset + data length at 0x26), u32 file size at 0x0D, block count
+// at 0x22; the index starts with E0 "T1" 01 and repeats the block count at
+// +9. A ".ssgindex" is the same file without the data area.
+meta("archive", "myBase database (NYF)");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 0x80 + 21 && Binary.compare("'uT1'01") && Binary.readDword(5) == 0x80) {
+        var nIndex = Binary.readDword(9);
+        var nFile = Binary.readDword(13);
+        var nCount = Binary.readDword(0x22);
+        var nData = Binary.readDword(0x26);
+        if (nIndex >= 0x80 && nIndex - 0x80 == nData && nFile >= nIndex) {
+            if (nFile == nSize && nIndex + 13 <= nSize && Binary.compare("E0'T1'01", nIndex) && Binary.readDword(nIndex + 9) == nCount &&
+                nCount <= (nSize - nIndex - 13) / 26) {
+                sOptions = Binary.readDword(0x2E) + " folders, " + Binary.readDword(0x32) + " files";
+                bDetected = true;
+            } else if (nFile - nData == nSize && Binary.compare("E0'T1'01", 0x80)) {
+                sOptions = "index without data (.ssgindex)";
+                bDetected = true;
+            }
+        }
+    }
+
+    return result();
+}
