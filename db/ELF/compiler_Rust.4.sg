@@ -108,10 +108,17 @@ function detect() {
     return result();
 }
 
-// The Rust standard library keeps the name of its RUST_BACKTRACE variable in .rodata, also in stripped programs
+// The Rust standard library keeps the name of its RUST_BACKTRACE variable, also in stripped programs
 function isRustStdPresent() {
-    var nSection = ELF.getSectionNumber(".rodata");
+    var nSection = ELF.getSectionNumber(".rodata"),
+        nOffset = 0,
+        nSize = ELF.getSize();
 
-    return nSection !== -1 &&
-        ELF.findString(ELF.getSectionFileOffset(nSection), ELF.getSectionFileSize(nSection), "RUST_BACKTRACE") !== -1;
+    // Without .rodata (renamed, or no section table) the whole file has to be searched
+    if (nSection !== -1) {
+        nOffset = ELF.getSectionFileOffset(nSection);
+        nSize = ELF.getSectionFileSize(nSection);
+    }
+
+    return ELF.findString(nOffset, nSize, "RUST_BACKTRACE") !== -1;
 }
