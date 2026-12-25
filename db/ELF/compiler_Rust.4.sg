@@ -73,6 +73,11 @@ function detect() {
         bDetected = true;
     }
 
+    // These entry points belong to the C library (glibc or musl), so C and C++ programs have them too
+    if (bDetected && !isRustStdPresent()) {
+        bDetected = false;
+    }
+
     if (ELF.isStringInTablePresent(".strtab", "rust_panic")) {
         bDetected = true;
 
@@ -101,4 +106,24 @@ function detect() {
     sLang = "Rust";
 
     return result();
+}
+
+function isRustStdPresent() {
+    // Programs built with "-C prefer-dynamic" import this name from libstd-<hash>.so
+    if (ELF.isStringInTablePresent(".dynstr", "rust_eh_personality")) {
+        return true;
+    }
+
+    // The others keep RUST_BACKTRACE in the middle of a longer text, also when they are stripped.
+    // Without .rodata (renamed, or no section table) the whole file has to be searched
+    var nSection = ELF.getSectionNumber(".rodata"),
+        nOffset = 0,
+        nSize = ELF.getSize();
+
+    if (nSection !== -1) {
+        nOffset = ELF.getSectionFileOffset(nSection);
+        nSize = ELF.getSectionFileSize(nSection);
+    }
+
+    return ELF.findString(nOffset, nSize, "RUST_BACKTRACE") !== -1;
 }
