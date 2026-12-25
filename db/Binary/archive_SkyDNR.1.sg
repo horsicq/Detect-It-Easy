@@ -1,0 +1,37 @@
+// Detect It Easy: detection rule file
+// Author: hors <horsicq@gmail.com>
+
+// Beneath a Steel Sky (Revolution, 1994) directory sky.dnr, xxfclib
+// archive/sky_dnr: u32 count, then count 8-byte entries (u16 file number,
+// u24 offset with bit 23 = offset << 4, u24 size with flag bits 22 and 23)
+// that end exactly at the end of the file. The entries are not sorted. The
+// data file sky.dsk has no header or magic (the entries back to back), so it
+// is not detected on its own.
+meta("archive", "Beneath a Steel Sky directory (DNR)");
+
+function detect() {
+    var nSize = Binary.getSize();
+    if (nSize >= 12 && nSize <= 4 + 8 * 65536 && (nSize - 4) % 8 == 0) {
+        var nCount = Binary.readDword(0);
+        if (nCount >= 1 && 4 + 8 * nCount == nSize) {
+            var mSeen = {};
+            var nCheck = nCount < 512 ? nCount : 512;
+            var bValid = true;
+            for (var i = 0; i < nCheck && bValid; i++) {
+                var nAt = 4 + 8 * i;
+                var nNumber = Binary.readWord(nAt);
+                var nLength = (Binary.readWord(nAt + 5) | (Binary.readByte(nAt + 7) << 16)) & 0x3FFFFF;
+                if (nLength == 0 || mSeen[nNumber]) {
+                    bValid = false;
+                }
+                mSeen[nNumber] = true;
+            }
+            if (bValid) {
+                sOptions = nCount + " entries";
+                bDetected = true;
+            }
+        }
+    }
+
+    return result();
+}
