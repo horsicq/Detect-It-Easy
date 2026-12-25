@@ -73,6 +73,11 @@ function detect() {
         bDetected = true;
     }
 
+    // These entry points belong to the C library (glibc or musl), so C and C++ programs have them too
+    if (bDetected && !isRustStdPresent()) {
+        bDetected = false;
+    }
+
     if (ELF.isStringInTablePresent(".strtab", "rust_panic")) {
         bDetected = true;
 
@@ -101,4 +106,12 @@ function detect() {
     sLang = "Rust";
 
     return result();
+}
+
+// The Rust standard library keeps the name of its RUST_BACKTRACE variable in .rodata, also in stripped programs
+function isRustStdPresent() {
+    var nSection = ELF.getSectionNumber(".rodata");
+
+    return nSection !== -1 &&
+        ELF.findString(ELF.getSectionFileOffset(nSection), ELF.getSectionFileSize(nSection), "RUST_BACKTRACE") !== -1;
 }
