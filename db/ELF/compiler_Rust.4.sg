@@ -108,22 +108,22 @@ function detect() {
     return result();
 }
 
-// The Rust standard library keeps the name of its RUST_BACKTRACE variable, also in stripped programs.
-// Programs built with "-C prefer-dynamic" load it from libstd-<hash>.so instead.
 function isRustStdPresent() {
-    return isStringInSection(".rodata", "RUST_BACKTRACE") || isStringInSection(".dynstr", "libstd-");
-}
+    // Programs built with "-C prefer-dynamic" import this name from libstd-<hash>.so
+    if (ELF.isStringInTablePresent(".dynstr", "rust_eh_personality")) {
+        return true;
+    }
 
-function isStringInSection(sSectionName, sString) {
-    var nSection = ELF.getSectionNumber(sSectionName),
+    // The others keep RUST_BACKTRACE in the middle of a longer text, also when they are stripped.
+    // Without .rodata (renamed, or no section table) the whole file has to be searched
+    var nSection = ELF.getSectionNumber(".rodata"),
         nOffset = 0,
         nSize = ELF.getSize();
 
-    // Without that section (renamed, or no section table) the whole file has to be searched
     if (nSection !== -1) {
         nOffset = ELF.getSectionFileOffset(nSection);
         nSize = ELF.getSectionFileSize(nSection);
     }
 
-    return ELF.findString(nOffset, nSize, sString) !== -1;
+    return ELF.findString(nOffset, nSize, "RUST_BACKTRACE") !== -1;
 }
