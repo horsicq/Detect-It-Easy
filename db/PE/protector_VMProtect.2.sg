@@ -196,7 +196,10 @@ function detect() {
         var da = "",
             das = "",
             res = 0,
-            jmp = 0;
+            jmp = 0,
+            bCpuid = false,
+            nVendor = 0,
+            aVendor = ["0X756E6547", "0X49656E69", "0X6C65746E"];
 
         var ep = PE.OffsetToVA(PE.getEntryPointOffset()),
             count = 0;
@@ -221,6 +224,23 @@ function detect() {
             }
 
             if (byte == 0xFF && da == "CALL") break;
+
+            // CPUID and all three parts of "GenuineIntel": the CPU check in Microsoft's C runtime (__isa_available_init),
+            // not VMProtect
+            if (das == "CPUID") {
+                bCpuid = true;
+            } else if (bCpuid) {
+                for (var nPart = 0; nPart < aVendor.length; nPart++) {
+                    if (das.indexOf(aVendor[nPart]) != -1) {
+                        nVendor |= 1 << nPart;
+                    }
+                }
+            }
+
+            if (nVendor == 7) {
+                res = 0;
+                break;
+            }
 
             if (da.indexOf(' ') != -1)
                 da = da.substr(0, da.indexOf(' '));
