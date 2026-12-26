@@ -19,6 +19,7 @@ If you have ideas for new features or enhancements, feel free to [open a new iss
 To maintain code quality and consistency across the project, please adhere to the following guidelines when contributing code:
 
 -   **Language and Style**: The project primarily uses DiE-JS. Follow the existing code style.
+-   **Documentation**: Always before you invent new functions to work with your signatures, check if they may already been out documented in the help/.
 -   **Formatting**: Follow [CODE-FORMATTING.md](CODE-FORMATTING.md). Format every `.sg` rule and script module as JavaScript with Microsoft Visual Studio Code's built-in **TypeScript and JavaScript Language Features** formatter. Use 4 spaces and no tabs.
 -   **Commits**: Write descriptive commit messages. Use the imperative mood (e.g., "Fix bug in file parser" instead of "Fixed bug").
 -   **Testing**: Include unit tests for new features or bug fixes where applicable. Ensure they are compilable!
@@ -74,6 +75,7 @@ A pull request that adds a detection rule must give maintainers enough material 
 -   The expected DiE result for each sample and a short explanation of which branch of the rule it exercises.
 -   Reliable sources that identify the samples and support the claimed name, version, authorship, or behavior. Suitable sources include an official product page or archive, vendor documentation, a public repository, technical research, or another independently checkable reference.
 -   Relevant clean or confusing samples for antipattern and false-positive testing when the positive marker can also occur in unrelated software.
+-   Always test your samples and signatures with the latest version of Detect It Easy (Beta) and database
 
 Do not rely on a filename, an unverifiable attribution, or a single screenshot as proof of coverage. If maintainers cannot obtain the samples or verify the supporting sources, the rule cannot be tested properly and may be rejected.
 
