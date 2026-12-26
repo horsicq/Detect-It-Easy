@@ -385,45 +385,43 @@ if (Binary.isPlainText()) {
 ```
 
 ### JPEG Detection and Analysis
-**`bool isJpeg()`** - Check if file is JPEG format.
+These functions belong to the `Jpeg` class, not to `Binary`.
 
-**`QString getJpegComment()`** - Extract JPEG comment field.
+**`QString getComment()`** - Extract JPEG comment field.
 
-**`QString getJpegDqtMD5()`** - Get MD5 hash of JPEG quantization tables.
+**`QString getDqtMD5()`** - Get MD5 hash of JPEG quantization tables.
 
-**`bool isJpegChunkPresent(qint32 nID)`** - Check for specific JPEG chunk.
+**`bool isChunkPresent(qint32 nID)`** - Check for specific JPEG chunk.
 
-**`bool isJpegExifPresent()`** - Check if JPEG contains EXIF data.
+**`bool isExifPresent()`** - Check if JPEG contains EXIF data.
 
-**`QString getJpegExifCameraName()`** - Extract camera name from EXIF data.
+**`QString getExifCameraName()`** - Extract camera name from EXIF data.
 
 **Example:**
 ```javascript
-if (Binary.isJpeg()) {
-    sName = "JPEG image";
-    
-    // Extract comment if present
-    var comment = Binary.getJpegComment();
-    if (comment.length > 0) {
-        sOptions = "comment: " + comment;
-    }
-    
-    // Check for EXIF data
-    if (Binary.isJpegExifPresent()) {
-        var cameraName = Binary.getJpegExifCameraName();
-        if (cameraName.length > 0) {
-            sOptions += ", camera: " + cameraName;
-        }
-    }
-    
-    // Get quantization table hash for identification
-    var dqtHash = Binary.getJpegDqtMD5();
-    if (dqtHash.length > 0) {
-        sOptions += ", DQT hash: " + dqtHash.substring(0, 8);
-    }
-    
-    bDetected = true;
+sName = "JPEG image";
+
+// Extract comment if present
+var comment = Jpeg.getComment();
+if (comment.length > 0) {
+    sOptions = "comment: " + comment;
 }
+
+// Check for EXIF data
+if (Jpeg.isExifPresent()) {
+    var cameraName = Jpeg.getExifCameraName();
+    if (cameraName.length > 0) {
+        sOptions += ", camera: " + cameraName;
+    }
+}
+
+// Get quantization table hash for identification
+var dqtHash = Jpeg.getDqtMD5();
+if (dqtHash.length > 0) {
+    sOptions += ", DQT hash: " + dqtHash.substring(0, 8);
+}
+
+bDetected = true;
 ```
 
 ### Compression Detection
