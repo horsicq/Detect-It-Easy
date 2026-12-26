@@ -1,0 +1,30 @@
+// Detect It Easy: detection rule file
+// Author: BinaryBear0x
+
+// Priority 8: the Visual C# rule stays silent once another compiler result exists, so this runs after it.
+// https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/readytorun-format.md
+meta("compiler", ".NET ReadyToRun");
+
+function detect() {
+    if (!PE.isNet()) return;
+
+    // The CLI header's ManagedNativeHeader points at the READYTORUN_HEADER.
+    const optionalHeader = PE.read_uint32(0x3C) + 24,
+        dataDirectories = optionalHeader + (PE.is64() ? 0x70 : 0x60),
+        cliHeader = PE.RVAToOffset(PE.read_uint32(dataDirectories + 14 * 8));
+
+    if (cliHeader === -1) return;
+
+    const managedNativeHeaderRva = PE.read_uint32(cliHeader + 0x40);
+
+    if (!managedNativeHeaderRva) return;
+
+    const readyToRunHeader = PE.RVAToOffset(managedNativeHeaderRva);
+
+    if (readyToRunHeader !== -1 && PE.read_uint32(readyToRunHeader) === 0x00525452) { // "RTR\0"
+        sOptions = "format " + PE.read_uint16(readyToRunHeader + 4) + "." + PE.read_uint16(readyToRunHeader + 6);
+        bDetected = true;
+    }
+
+    return result();
+}
