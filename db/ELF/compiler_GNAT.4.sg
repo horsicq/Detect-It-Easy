@@ -5,12 +5,38 @@
 meta("compiler", "GNAT");
 
 function detect() {
-    if (ELF.isLibraryPresent("libgnat-13.so")) {
-        sVersion = "13.3.0";
-        bDetected = true;
+    // Ada programs normally have the full version in .rodata, also when they are static or stripped
+    sVersion = getGNATVersion();
+
+    // Ada libraries don't have it, but they need libgnat-14.so or similar
+    for (var i = 5; i < 100 && !sVersion; i++) {
+        if (ELF.isLibraryPresent("libgnat-" + i + ".so")) {
+            sVersion = String(i);
+        }
     }
+
+    bDetected = sVersion !== "";
 
     sLang = "Ada";
 
     return result();
+}
+
+function getGNATVersion() {
+    var nSection = ELF.getSectionNumber(".rodata");
+
+    if (nSection !== -1) {
+        var nOffset = ELF.findString(ELF.getSectionFileOffset(nSection), ELF.getSectionFileSize(nSection), "GNAT Version: ");
+
+        if (nOffset !== -1) {
+            // Commercial and older releases have a word before the number, e.g. "Pro 24.1"
+            var aVersion = ELF.getString(nOffset + 14, 40).match(/^(?:[A-Za-z]+ )?(\d+(\.\d+)*)/);
+
+            if (aVersion) {
+                return aVersion[1];
+            }
+        }
+    }
+
+    return "";
 }
