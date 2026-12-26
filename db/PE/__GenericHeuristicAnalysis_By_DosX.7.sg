@@ -4733,9 +4733,17 @@ function scanForBadFileFormat_NET_and_Native() {
             exceptionDirectoryAddress = PE_Cached.imageBase + exceptionDirectoryRva;
 
         // The loader consumes records across adjacent sections even when their raw data is separate.
-        var exceptionDirectoryData = exceptionDirectoryRva !== 0 && exceptionDirectorySize !== 0 ? readFileBackedVirtualBytes(exceptionDirectoryAddress, exceptionDirectorySize) : undefined;
+        // The native validator reads the table itself: a range known to be readable is then only
+        // turned into a JavaScript array, one element per byte, if the script path has to run.
+        const isExceptionDirectoryReadDeferred = typeof PE.validateAmd64Unwind === "function" &&
+            exceptionDirectoryRva !== 0 && exceptionDirectorySize !== 0 && exceptionDirectorySize <= PE_Cached.fileSize &&
+            exceptionDirectoryAddress <= 0x1FFFFFFFFFFFFF - exceptionDirectorySize &&
+            isVirtualAddressRangeFileBacked(exceptionDirectoryAddress, exceptionDirectorySize, 0);
 
-        if (exceptionDirectoryData) {
+        var exceptionDirectoryData = exceptionDirectoryRva !== 0 && exceptionDirectorySize !== 0 && !isExceptionDirectoryReadDeferred ?
+            readFileBackedVirtualBytes(exceptionDirectoryAddress, exceptionDirectorySize) : undefined;
+
+        if (exceptionDirectoryData || isExceptionDirectoryReadDeferred) {
             // AMD64 uses fixed 12-byte RUNTIME_FUNCTION records. A non-zero remainder
             // cannot describe even a future unwind format without changing the directory.
             // The native implementation preserves these checks and reports the first
@@ -4743,6 +4751,8 @@ function scanForBadFileFormat_NET_and_Native() {
             // script path below. Status: 0 valid, 1 partial entry, 2 body, 3 metadata.
             var nativeUnwindResult = typeof PE.validateAmd64Unwind === "function" ?
                 PE.validateAmd64Unwind(exceptionDirectoryRva, exceptionDirectorySize) : null;
+
+            if (nativeUnwindResult === null && isExceptionDirectoryReadDeferred) exceptionDirectoryData = readFileBackedVirtualBytes(exceptionDirectoryAddress, exceptionDirectorySize);
 
             if (nativeUnwindResult !== null) {
                 if (nativeUnwindResult.status === 1) {

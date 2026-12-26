@@ -13,16 +13,14 @@ function detect() {
     if (!additive && !base64) return result();
     var count = PE.getNumberOfNetMethods();
     if (count < 2 || count > 0x10000) return result();
-    var methods = [], i = 1;
+    var i = 1;
     while (i <= count) {
-        methods[i] = PE.getNetMethodInfo(i);
-        i++;
-    }
-    i = 1;
-    while (i <= count) {
-        var m = methods[i],
+        var m = PE.getNetMethodInfo(i),
             profile = "",
             probable = false;
+        // Type 1 is the global <Module>. Methods are grouped by owner in
+        // ascending order, so none of its methods can follow.
+        if (m && m.owner > 1) break;
         if (m && m.hasBody && !m.hasExceptionHandlers && m.owner == 1 && (m.flags & 0x10)) {
             var sig = m.signature.toLowerCase();
             if (additive && sig == "00060e0e0808080808") {
@@ -43,7 +41,7 @@ function detect() {
                     probable = true;
                 }
             }
-            if (profile && called(methods, i)) {
+            if (profile && called(count, i)) {
                 sOptions = profile;
                 if (full15 && profile == "Full protection, MD5 overlay") sVersion = "1.5";
                 if (probable) sType = "~protector";
@@ -83,10 +81,10 @@ function matches(method, signature) {
     return PE.compare(signature, method.codeOffset);
 }
 
-function called(methods, rid) {
+function called(count, rid) {
     var i = 1;
-    while (i < methods.length) {
-        var m = methods[i];
+    while (i <= count) {
+        var m = PE.getNetMethodInfo(i);
         if (m && m.hasBody && m.owner != 1) {
             if (PE.isNetMethodCalledBy(rid, i)) return true;
         }

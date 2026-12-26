@@ -107,8 +107,7 @@ function parseMUAP98(p, len, ch) {
             (len == BCParseToEoF || len == BCParseToEndMarker) ? Math.min(0x10000, X.Sz()) : p + len;
     var cht = (ch == 9) ? 'rhy' : ch == 10 ? 'pcm' : 3 <= ch && ch <= 5 ? 'ssg' : 'fm',
         c, notes = 0, stop = false, cmtlen = -1, cmt = "", /*stack depths:*/ lpd = 1, calld = 0, ifd = 0, mp = 0, ic = 0, t;
-    var visited = [];
-    for (var i = p0; i < max; i++) visited[i] = false;
+    var visited = {}; // offsets not in it have not been visited
     function re(p, t) { if (debug > 1) _l2r('muap98', p, 'ch' + ch + ': ' + t); return [BCInvalidFormat, p, 0]; }
     while (p0 <= p && p < max && !stop) {
         if (ifd < 0) ic++;
@@ -229,6 +228,24 @@ function MDXCmdStr(ch, o) {
 }
 
 
+// -= Helpers for the register log detectors below, which walk whole files =-
+
+// How many bytes to fetch at once: most files fail within the first few commands
+const BCFirstBlock = 0x40, BCBlock = 0x4000;
+
+/** Calls a register validity check for every uint8 once and returns the 256 answers. */
+function BCRegisterTable(isRegister) {
+    var table = [];
+    for (var i = 0; i < 0x100; i++) table.push(isRegister(i));
+    return table;
+}
+
+/** Is the whole range zeroes? Answers false where the engine cannot tell quickly. */
+function BCIsZeroBlock(p, len) {
+    return typeof File.isZeroFilled === "function" && File.isZeroFilled(p, len);
+}
+
+
 // -= Yamaha YM2151 FM Operator Type-M (OPM) related functionality =-
 
 function isYM2151Reg(a) {
@@ -295,15 +312,19 @@ function parseYM2151RegLog(p, len) {
     var max = (len == BCParseToEoF) ? X.Sz() : Math.min(X.Sz(), p + 0x2000),
         notes = 0, ic = 0, confirmed = false,
         v = [0, 0, 0, 0, 0], chinits = [],
-        r, x;
+        r, x, regs = BCRegisterTable(isYM2151Reg), d, s = 0, e = 0, block = BCFirstBlock; // d: the bytes from s to e
     for(var i=0; i < 8; chinits[i++]=0);
     function re(p, t) { if(debug>1)_l2r('opm', p, t);  return [BCInvalidFormat,p,0]; }
     function iC() { if(debug>0)_l2r('opm', p-2, Hex(r)+' - '+Hex(x)+': invalid value');  ic++; }
     while(!X.U8(p) && p < 0x800) p++; //skip zeroes unless too many
     if(!X.U8(p)) return [BCInvalidFormat,p,0]; //sanity, heuristics, just reasonable they'd cut off the meaningless zeroes
     while (p < max && ic < 10) {
-        r = X.U8(p++); if (!r) continue; x = X.U8(p++);
-        if (!isYM2151Reg(r)) iC();
+        if (p + 2 > e) {
+            if (BCIsZeroBlock(p, Math.min(block, max - p))) { p += Math.min(block, max - p); continue }
+            d = X.readBytes(s = p, block); e = s + block; block = BCBlock;
+        }
+        r = d[p++ - s]; if (!r) continue; x = d[p++ - s] | 0; // 0 beyond EoF
+        if (!regs[r]) iC();
         if(debug>1)_logIt(YM2151RegStr(r,x));
 /* The working YM2151 regs are:
     01: TEST    |    08: x111 1222: (SM)KON, CH №    |    0F: 1xx2 2222: NE, NFRQ
@@ -369,28 +390,35 @@ function parseMDGYM(p, len) {
     var tmr; if(debug>0){ tmr = new CheckpointTimer(); tmr.init(300); }
     var max = (len == BCParseToEoF) ? X.Sz() : Math.min(X.Sz(), p+0x2000),
         notes = 0, v = [0, 0, 0, 0, 0], ir  = 0, //notes, validation, invalid registers
-        c, r, x, doPSGFreq2nd = false;
+        c, r, x, doPSGFreq2nd = false,
+        regs = BCRegisterTable(isYM2612Reg), d, s = 0, e = 0, block = BCFirstBlock; // d: the bytes from s to e
     function re(p, t) { if (debug>0)_l2r('gym', p, t); return [BCInvalidFormat, p, 0]; }
     while(!X.U8(p) && p < 0x800) p++; //skip zeroes unless too many
-    while (p < max && ir < 10) switch (c = X.U8(p++)) {
+    while (p < max && ir < 10) {
+      if (p + 4 > e) {
+        if (BCIsZeroBlock(p, Math.min(block, max - p))) { p += Math.min(block, max - p); doPSGFreq2nd = false; continue }
+        d = X.readBytes(s = p, block); e = s + block; block = BCBlock;
+      }
+      switch (c = d[p++ - s]) { // d[...] | 0: 0 beyond EoF
         case 0: doPSGFreq2nd = false; break;
-        case 1: case 2: r = X.U8(p++); if(c == 2 && r < 0x21) return;
-            x = X.U8(p++); if (!isYM2612Reg(r)) { ir++; if(debug>0)_l2r('gym',p-2,c + ': R ' + Hex(r)) }
+        case 1: case 2: r = d[p++ - s] | 0; if(c == 2 && r < 0x21) return;
+            x = d[p++ - s] | 0; if (!regs[r]) { ir++; if(debug>0)_l2r('gym',p-2,c + ': R ' + Hex(r)) }
             if (r == 0x28 && (x >> 4)) { notes += bitCount(x >> 4); if(debug>0)_l2r('gym',p-2,'#') }
             else if (r == 0x2A) v[4]++; //PCM
             else if ((r & 0xF0) == 0x30) { v[0]++; if(debug>0)_l2r('gym',p-2,'ML/DT') } // MUL/DT set
-            else if ((r & 0xF0) == 0x40 && X.U8(p) > 0) { v[1]++; if(debug>0)_l2r('gym',p-2,'TL') } // TL set
+            else if ((r & 0xF0) == 0x40 && d[p - s] > 0) { v[1]++; if(debug>0)_l2r('gym',p-2,'TL') } // TL set
             else if ((r & 0xF0) == 0x50) { v[2]++;  if(debug>0)_l2r('gym',p-2,'AR/RS') } // AR/RS set
             else if ((r & 0xF0) == 0x60) { v[3]++;  if(debug>0)_l2r('gym',p-2,'DR/AM') }// DR/AM set
             else if(debug>0)_l2r('gym',p-2,c+': R '+Hex(r))
             // can't check other reg pushes for validity
             break;
-        case 3: r = X.U8(p++); if(debug>0)_l2r('gym',p-2,'PSG');
+        case 3: r = d[p++ - s] | 0; if(debug>0)_l2r('gym',p-2,'PSG');
             if(r & 0x80) doPSGFreq2nd = (!(r&0x10) && r < 0xE0);
             else if(doPSGFreq2nd && r < 0x40) doPSGFreq2nd = false;
             else return [BCInvalidFormat, p, 0];
             break;
         default: return re(p-1, '!cmd' + Hex(c));
+      }
     }
 if(debug>0)tmr.next('GYM: end of tested area @'+Hex(p)+' ir='+ir)
 if(debug>0)_l2r('gym',p,outArray([notes, v], 16));
@@ -443,18 +471,25 @@ function parseYM3812RegLog(p, len) {
     len = len || BCParseToReasonable; p = p || 0;
     var max = (len == BCParseToEoF) ? X.Sz() - 2 : Math.min(X.Sz() - 2, p + 0x2000),
         notes = 0, v = [0, 0, 0, 0],
-        c, r, x, tmr;
+        c, r, x, tmr, regs = BCRegisterTable(isYM3812Reg), d, s, i, n, block = BCFirstBlock;
     if(debug>0){ tmr = new CheckpointTimer(); tmr.init(300); }
     function re(p, t) { if(debug>1)_l2r('adlib',p,t); return [BCInvalidFormat, p, 0]; }
     while(!X.U8(p) && p < 0x800) p++; //skip zeroes unless too many
     if(!X.U8(p)) return [BCInvalidFormat,p,0]; //sanity, heuristics, just reasonable they'd cut off the meaningless zeroes
     while (p < max) {
-        r = X.U8(p++); x = X.U8(p++); if (!isYM3812Reg(r)) return re(p - 2, 'R ' + Hex(r) + ' : '+Hex(x));
-        if (r == 0x28 && (x >> 4)) notes += bitCount(x >> 4);
-        if ((r & 0xF0) == 0x30) v[0]++; // MUL/DT set
-        if ((r & 0xF0) == 0x40 && X.U8(p) > 0) v[1]++; // TL set
-        if ((r & 0xF0) == 0x50) v[2]++; // AR/RS set
-        if ((r & 0xF0) == 0x60) v[3]++; // DR/AM set
+        s = p; n = Math.min(block, max - p); block = BCBlock;
+        d = X.readBytes(s, n + 2); // the last pair may end behind max, and TL looks one byte ahead
+        for (i = 0; i < n; i += 2) {
+            r = d[i]; if (!regs[r]) return re(s + i, 'R ' + Hex(r) + ' : '+Hex(d[i + 1]));
+            switch (r >> 4) {
+                case 2: if (r == 0x28 && (x = d[i + 1] >> 4)) notes += bitCount(x); break;
+                case 3: v[0]++; break; // MUL/DT set
+                case 4: if (d[i + 2] > 0) v[1]++; break; // TL set
+                case 5: v[2]++; break; // AR/RS set
+                case 6: v[3]++; break; // DR/AM set
+            }
+        }
+        p = s + i;
     }
     if(debug>0) tmr.next('OPM chiptune: end of parsed data');
     if(debug>0)_logIt(outArray([notes, v, p], 16))
