@@ -1,0 +1,48 @@
+name: DeepSeek PR review
+
+# Set the DEEPSEEK_API_KEY Actions secret to enable reviews. DEEPSEEK_MODEL
+# is an optional repository variable. Each review sends PR text to DeepSeek.
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: deepseek-review-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # This job can access secrets on fork PRs. Only run the trusted workflow
+      # revision and read proposed changes as data through the GitHub API.
+      - name: Check out reviewer and reference material
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /CONTRIBUTING.md
+            /CODE-FORMATTING.md
+            /help/
+            /db/_init
+            /db/_runtime_helpers
+            /db/*/_init
+
+      - name: Analyze changes and update the PR comment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL }}
+        with:
+          script: |
+            const review = require('./.github/scripts/deepseek-review.cjs')
+            await review({ github, context, core })
