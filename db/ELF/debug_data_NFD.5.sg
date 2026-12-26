@@ -33,14 +33,22 @@ function detect() {
             nDebugSize = ELF.getSectionFileSize(nDebug);
 
         if ((nDebugOffset > 0) && (nDebugSize > 8)) {
-            var nVersion = ELF.readWord(nDebugOffset + 4); // NFD reads it little-endian
+            // A compressed section starts with ch_type (1 = zlib, 2 = zstd). As a DWARF unit length
+            // these values are too small to be valid. The version is inside the packed data.
+            var nCompression = ELF.read_uint32(nDebugOffset, APKiD_isBigEndian());
 
-            if (nVersion > 0x7FFF) {
-                nVersion -= 0x10000;
-            }
+            if ((nCompression == 1) || (nCompression == 2)) {
+                _setResult("debug data", "DWARF Debug Info", "", (nCompression == 1 ? "zlib" : "zstd") + " compressed");
+            } else {
+                var nVersion = ELF.readWord(nDebugOffset + 4); // NFD reads it little-endian
 
-            if ((nVersion >= 0) && (nVersion <= 7)) {
-                _setResult("debug data", "DWARF Debug Info", nVersion + ".0", "");
+                if (nVersion > 0x7FFF) {
+                    nVersion -= 0x10000;
+                }
+
+                if ((nVersion >= 0) && (nVersion <= 7)) {
+                    _setResult("debug data", "DWARF Debug Info", nVersion + ".0", "");
+                }
             }
         }
     }
