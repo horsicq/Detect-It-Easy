@@ -112,6 +112,39 @@ Chars0to1FAtariX = "áùÑÉçôòì£ïüäÖúóöÜâûîéèñêȧàȦË↑�
 Chars0to1FPETSCII = "\x00\x01_⛔️\x04⚪\x06🔔⇪\t\x0A↘⇪\x0D↘️💥\x10↓🔲⇱⌫🗑️🗯️\x17⇆↟?⎋🟥→🟩🟦"; //took the ctrl codes that meant something for each char
 
 /**
+ * The characters of a decoding table. An engine may keep strings as UTF-8 bytes; there a
+ * table given as a String has to be split into characters before it can be indexed.
+ * @param {string|string[]} dectbl - a decoding table
+ * @returns {string|string[]} the table, one character per index
+ */
+var tableCharsCache = [];
+function tableChars(dectbl) {
+	if("⌂".length === 1 || typeof dectbl !== 'string') return dectbl;
+	for(var i=0; i < tableCharsCache.length; i++) if(tableCharsCache[i][0] === dectbl) return tableCharsCache[i][1];
+	var r = [], c = "";
+	for(i=0; i < dectbl.length; i++) {
+		if(c !== "" && (dectbl.charCodeAt(i) & 0xC0) !== 0x80) { r.push(c); c = "" }
+		c += dectbl.charAt(i);
+	}
+	if(c !== "") r.push(c);
+	tableCharsCache.push([dectbl, r]);
+	return r;
+}
+
+/**
+ * The number of characters in a string read from a one-byte encoding, i.e. the number of bytes
+ * it takes in the file. An engine may keep strings as UTF-8 bytes; there .length is greater.
+ * @param {string} s - a string returned by X.SC with a one-byte encoding
+ * @returns {number} the number of characters
+ */
+function charCount(s) {
+	if("⌂".length === 1) return s.length;
+	var n = 0;
+	for(var i=0; i < s.length; i++) if((s.charCodeAt(i) & 0xC0) !== 0x80) n++;
+	return n;
+}
+
+/**
  * Decode a 1-byte-per-character encoding from a byte array using the 129-byte-long table given,
  * as well as a table to display the first 32 characters.
  * @param {number[]} ansi - an array of uint8 (returned by readBytes).
@@ -127,23 +160,25 @@ Chars0to1FPETSCII = "\x00\x01_⛔️\x04⚪\x06🔔⇪\t\x0A↘⇪\x0D↘️💥
 function decEncoding(ansi, dectbl, zstop, tbl01F) {
 	if(typeof dectbl === 'undefined') return '';
 	if(typeof zstop === 'undefined') zstop = true;
-	if(dectbl.length > 129) { // full 256-byte tables :) Nothing fancy, no control bytes.
-		var s = ""; for(var i=0; i < ansi.length; i++) { if(!ansi[i] && zstop) break;  else s += dectbl[ansi[i]] } return s
+	var chars = tableChars(dectbl);
+	if(chars.length > 129) { // full 256-byte tables :) Nothing fancy, no control bytes.
+		var s = ""; for(var i=0; i < ansi.length; i++) { if(!ansi[i] && zstop) break;  else s += chars[ansi[i]] } return s
 	}
 
 	if(typeof tbl01F === 'undefined')
 		if(dectbl == CPSpeccy) tbl01F = Chars0to1FSpeccy;
 		else if(dectbl == CPATASCII) tbl01F = Chars0to1FATASCII;
 		else tbl01F = Chars0to1FCRLF;
+	var chars01F = tableChars(tbl01F);
 	var s = "", bit8 = 0;
 	for(var i=0; i < ansi.length; i++) {
 		if (!ansi[i] && zstop) break;
 		else if(ansi[i] < 0x80)
 			switch(ansi[i]) { // 7-bit variation processing
 			case 0x0E: if(dectbl == JISX0201 || dectbl == KOI8R) bit8 = 0x80;
-				else s += tbl01F[0xE];  break;
+				else s += chars01F[0xE];  break;
 			case 0x0F: if(dectbl == JISX0201 || dectbl == KOI8R) bit8 = 0;
-				else s += tbl01F[0xF];  break;
+				else s += chars01F[0xF];  break;
 			case 0x5C: if(dectbl == JISX0201) s += '¥'; else s += '\\';  break;
 			case 0x5E: if(dectbl == CPSpeccy) s += '↑'; else s += '^';  break;
 			case 0x60: if(dectbl == CPSpeccy) s += '£'; else if(dectbl == CPFullCPETshifted) s += ' '; else s += '`';  break;
@@ -155,12 +190,12 @@ function decEncoding(ansi, dectbl, zstop, tbl01F) {
 			case 0x7D: if(dectbl == CPATASCII) s += '↖'; else s += '}'; break; //arrow N-NW (🢰) not included for UTF limitations
 			case 0x7E: if(dectbl == JISX0201) s += '‾'; else if(dectbl == CPATASCII) s += '◀'; else s += '~';  break;
 			case 0x7F:
-				if(dectbl != JISX0201) s += dectbl[0]; else s += String.fromCharCode(bit8+ansi[i]);  break;
+				if(dectbl != JISX0201) s += chars[0]; else s += String.fromCharCode(bit8+ansi[i]);  break;
 			default:
-				if(!bit8 && ansi[i] >= 0 && ansi[i] < 0x20) s += tbl01F[ansi[i]];
+				if(!bit8 && ansi[i] >= 0 && ansi[i] < 0x20) s += chars01F[ansi[i]];
 				else s += String.fromCharCode(bit8+ansi[i]);
 			}
-		else s += dectbl[ansi[i]-0x7F];
+		else s += chars[ansi[i]-0x7F];
 	}
 	return s;
 }
