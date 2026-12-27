@@ -288,6 +288,18 @@ function initializeCache() {
     epAsmInstructionAddresses = [];
     epDirectCallReturnCache = {};
 
+    // Some engines offer native versions of the small helpers below, which run for every
+    // decoded instruction. They give the same answers; elsewhere the script versions stay.
+    hasNativeEpHelpers = typeof PE.quickEpStackPointerZero === "function";
+    if (hasNativeEpHelpers) {
+        advanceEpZeroFlag = PE.advanceEpZeroFlag;
+        advanceEpCarryFlag = PE.advanceEpCarryFlag;
+        getEpKnownBranchResult = PE.getEpKnownBranchResult;
+        getAsmOpCode = PE.getAsmOpCode;
+        isVirtualAddressRangeFileBacked = PE.isVirtualAddressRangeFileBacked;
+        isEpNativeNearTransfer = PE.isEpNativeNearTransfer;
+    }
+
     // Preserve individual anchors while combining patterns for one test per group.
     for (var i = 0; i < obfuscationWhitelistPatterns.length; i++) {
         obfuscationWhitelistSources.push("(?:" + obfuscationWhitelistPatterns[i].source + ")");
@@ -10096,9 +10108,11 @@ function scanForObfuscations_Native() {
         (PE_Cached.imageSubsystem === 2 || PE_Cached.imageSubsystem === 3)) {
         // Global and local limits bound the reachable graph and every secondary proof.
         // Patterns describe semantics rather than concrete registers or byte sequences.
+        // Used after this block too: "const" would not be visible there in newer engines
+        var epPolymorphismImageSize = PE.getImageOptionalHeader("SizeOfImage");
+
         const
             epPolymorphismInstructionLimit = 512,
-            epPolymorphismImageSize = PE.getImageOptionalHeader("SizeOfImage"),
             epCallPopIpRecoveryLookaheadLimit = 16,
             epSelfModifyingCallStubLookaheadLimit = 16,
             epSelfModifyingCallStubNeutralInstructionLimit = 2,
@@ -13022,7 +13036,8 @@ function emulateAndGetEpAsmPattern(onlyOpCodes, numberOf) {
 
 var epAsmInstructions = [],
     epAsmInstructionAddresses = [],
-    epDirectCallReturnCache = {};
+    epDirectCallReturnCache = {},
+    hasNativeEpHelpers = false;
 
 /**
  * Reads a complete byte range through its loaded addresses, without virtual zero-fill.
@@ -14089,6 +14104,10 @@ function getEpKnownBranchResult(opCode, zeroFlag, carryFlag) {
  */
 function isEpProvenFaultingInstruction(instruction, opCode, isStackPointerZero, knownAddresses) {
     if (!PE_Cached.isArchX86 || PE_Cached.isDriver) return false;
+    if (hasNativeEpHelpers) {
+        var quickResult = PE.quickEpProvenFaulting(instruction, opCode, isStackPointerZero, knownAddresses);
+        if (quickResult !== undefined) return quickResult;
+    }
     if (!isStackPointerZero && !knownAddresses && !/\[(?:0X0+|0+)\]/i.test(instruction)) return false;
     var knownStackPointer = knownAddresses && knownAddresses.RSP;
     isStackPointerZero = isStackPointerZero || knownStackPointer === 0 || Boolean(knownStackPointer && knownStackPointer.Value === 0);
@@ -14159,6 +14178,11 @@ function isEpProvenFaultingInstruction(instruction, opCode, isStackPointerZero, 
  */
 function advanceEpStackPointerZero(instruction, opCode, isZero, knownAddresses) {
     if (!PE_Cached.isArchX86 || PE_Cached.isDriver) return false;
+
+    if (hasNativeEpHelpers) {
+        var quickResult = PE.quickEpStackPointerZero(instruction, opCode, isZero, knownAddresses);
+        if (quickResult !== undefined) return quickResult;
+    }
 
     if (knownAddresses) {
         var replacement = instruction.match(/^(?:MOV|XCHG) (ESP|RSP), ([A-Z][A-Z0-9]*)$/i),
