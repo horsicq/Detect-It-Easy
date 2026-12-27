@@ -15,6 +15,17 @@ function includeScript(sScriptName) {}
 function _log(sString) {}
 
 /**
+ * Clear the messages collected for the next result. The log window doesn't change.
+ * Each result keeps the messages that the signature logged before it. Use this function when a
+ * signature starts a new check, so that earlier messages are not shown under its results.
+ * @example
+ * if (typeof _clearMessages === "function") { // older versions don't have it
+ *     _clearMessages();
+ * }
+ */
+function _clearMessages() {}
+
+/**
  * Get a result string appropriate to the class.
  * @param {Bool} bShowType - True to include the type.
  * @param {Bool} bShowVersion - True to include the version.
