@@ -1,0 +1,50 @@
+// Detect It Easy: detection rule file
+// Author: Arjan Onwezen
+
+meta("format", "OneNote");
+
+function detect() {
+    if (Binary.getSize() >= 0x50) {
+        // guidFileFormat at offset 0x30: {109ADD3F-911B-49F5-A5D0-1791EDC8AED8}
+        // Verifies this is a valid MS-ONESTORE Revision Store binary container
+        if (Binary.compare("3FDD9A101B91F549A5D01791EDC8AED8", 0x30)) {
+            
+            // guidFileType at offset 0x00:
+            // {7B5C52E4-D88C-4DA7-AEB1-5378D02996D3} -> .one (Section file)
+            if (Binary.compare("E4525C7B8CD8A74DAEB15378D02996D3", 0x00)) {
+                sName = "Microsoft OneNote Section";
+                sVersion = "ONE";
+                bDetected = true;
+            }
+            // {43FF2FA1-EFD9-4C76-9EE2-10EA5722765F} -> .onetoc2 (Table of Contents)
+            else if (Binary.compare("A12FFF43D9EF764C9EE210EA5722765F", 0x00)) {
+                sName = "Microsoft OneNote Table of Contents";
+                sVersion = "ONETOC2";
+                bDetected = true;
+            }
+
+            if (bDetected) {
+                var aInfo = [];
+
+                // ffvLastCodeThatWroteToThisFile (uint32 at offset 0x40)
+                // 0x2A (42) = OneNote 2010 / 2013 / 2016 / 365 format
+                var nFormatVer = Binary.read_uint32(0x40);
+                if (nFormatVer === 0x2A) {
+                    aInfo.push("2010+ format");
+                }
+
+                // Check for embedded files (FileDataStoreObject GUID: {BDE316E7-2665-4511-A4C4-8D4D0B7A9EAC})
+                // Useful for triage since .one files are frequently used to wrap embedded payloads
+                if (Binary.findSignature(0x50, Binary.getSize() - 0x50, "E716E3BD65261145A4C48D4D0B7A9EAC") !== -1) {
+                    aInfo.push("Contains Embedded File(s)");
+                }
+
+                if (aInfo.length > 0) {
+                    sOptions = aInfo.join(", ");
+                }
+            }
+        }
+    }
+
+    return result();
+}
