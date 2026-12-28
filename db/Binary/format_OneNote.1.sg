@@ -1,21 +1,46 @@
 // Detect It Easy: detection rule file
-// Author: hors <horsicq@gmail.com>
+// Author: Arjan Onwezen / hors
 
-// MS-ONESTORE 2.3.1: type and revision-store GUIDs in the 1024-byte header.
-
-meta("format", "Microsoft OneNote revision store");
+meta("format", "Microsoft OneNote");
 
 function detect() {
-    if (Binary.getSize() < 1024 || !Binary.compare("000000000000000000000000000000003FDD9A101B91F549A5D01791EDC8AED8", 32)) {
-        return result();
+    var size = Binary.getSize();
+
+    // MS-ONESTORE header validation (1024 bytes)
+    if (size < 1024 || !Binary.compare("000000000000000000000000000000003FDD9A101B91F549A5D01791EDC8AED8", 32)) return;
+
+    // GUID file type
+    if (Binary.compare("E4525C7B8CD8A74DAEB15378D02996D3")) {
+        sName = "Microsoft OneNote Section";
+        sVersion = "ONE";
+        sOptions = "Section";
+        bDetected = true;
+
+    } else if (Binary.compare("A12FFF43D9EF764C9EE210EA5722765F")) {
+        sName = "Microsoft OneNote Table of Contents";
+        sVersion = "ONETOC2";
+        sOptions = "Table of Contents";
+        bDetected = true;
     }
 
-    if (Binary.compare("E4525C7B8CD8A74DAEB15378D02996D3")) {
-        sOptions = "section";
-        bDetected = true;
-    } else if (Binary.compare("A12FFF43D9EF764C9EE210EA5722765F")) {
-        sOptions = "table of contents";
-        bDetected = true;
+    if (bDetected) {
+        var aInfo = [];
+
+        // OneNote format version
+        var nFormatVer = Binary.read_uint32(0x40);
+        if (nFormatVer === 0x2A) {
+            aInfo.push("2010+ format");
+        }
+
+        // Embedded files
+        if (Binary.findSignature(0x400, size - 0x400, "E716E3BD65261145A4C48D4D0B7A9EAC") !== -1) {
+            aInfo.push("Contains Embedded File(s)");
+        }
+
+        if (aInfo.length > 0) {
+            sOptions += ", " + aInfo.join(", ");
+        }
     }
+
     return result();
 }
