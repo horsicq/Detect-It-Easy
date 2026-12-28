@@ -2,6 +2,7 @@
 // Author: Arjan Onwezen
 // Windows Event Log (EVTX)
 
+// https://github.com/libyal/libevtx/blob/main/documentation/Windows%20XML%20Event%20Log%20(EVTX).asciidoc
 meta("format", "Windows Event Log (EVTX)");
 
 // Convert 64-bit Windows FILETIME (100-ns intervals since 1601-01-01) to YYYY-MM-DD HH:MM UTC
@@ -69,17 +70,13 @@ function extractEvtxChannel(chunkOffset, fileSize) {
 
 function detect() {
     var size = Binary.getSize();
-    // Minimum EVTX header block is 4096 bytes (0x1000) and starts with "ElfFile\0"
-    if (size < 4096 || !Binary.compare("'ElfFile'00", 0x00)) {
-        return result();
-    }
+    // Minimum EVTX header block is 4096 bytes (0x1000)
+    if (size < 4096 || !Binary.compare("'ElfFile'00")) return;
 
     // HeaderSize at 0x20 must be 0x80 (128 bytes); HeaderBlockSize at 0x28 must be 0x1000 (4096 bytes)
     var headerSize = Binary.read_uint32(0x20);
     var headerBlockSize = Binary.read_uint16(0x28);
-    if (headerSize !== 0x80 || headerBlockSize !== 0x1000) {
-        return result();
-    }
+    if (headerSize !== 128 || headerBlockSize !== 4096) return;
 
     var minorVer = Binary.read_uint16(0x24);
     var majorVer = Binary.read_uint16(0x26);
@@ -124,8 +121,7 @@ function detect() {
             var lastRecRelOffset = Binary.read_uint32(latestChunkOffset + 0x2C);
             var lastRecOffset = latestChunkOffset + lastRecRelOffset;
 
-            if (lastRecRelOffset >= 0x200 && lastRecRelOffset < 0x10000 &&
-                size >= lastRecOffset + 0x18 && Binary.compare("2A2A0000", lastRecOffset)) {
+            if (lastRecRelOffset >= 0x200 && lastRecRelOffset < 0x10000 && size >= lastRecOffset + 0x18 && Binary.compare("2A2A0000", lastRecOffset)) {
                 var lastEventFt = Binary.read_uint64(lastRecOffset + 0x10);
                 var lastUtc = filetimeToUtc(lastEventFt);
                 if (lastUtc) {
