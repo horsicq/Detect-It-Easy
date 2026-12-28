@@ -1,22 +1,81 @@
 // Detect It Easy: detection rule file
-// Author: hypn0 <hypn0@mail.ru> & Arjan Onwezen
+// Author: hypn0 <hypn0@mail.ru> & Arjan Onwezen 
 
 meta("format", "VMWare Virtual Disk (VMDK)");
+
+function formatBytes(bytes) {
+    if (bytes >= 1099511627776) return (bytes / 1099511627776).toFixed(2) + " TB";
+    if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GB";
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + " MB";
+    return bytes + " B";
+}
 
 function detect() {
     var size = Binary.getSize();
     if (size < 512 || !Binary.compare("'KDMV'")) return result();
+
     var version = Binary.read_uint32(4);
-    var capacity = Binary.read_uint64(12), grain = Binary.read_uint64(20);
+    var flags = Binary.read_uint32(8);
+    var capacity = Binary.read_uint64(12);
+    var grain = Binary.read_uint64(20);
+    var descriptor = Binary.read_uint64(28);
+    var descriptorSize = Binary.read_uint64(36);
     var entries = Binary.read_uint32(44);
+    var compressAlgo = Binary.read_uint16(77);
+
     if (version < 1 || version > 3 || capacity <= 0 || grain < 1 || grain > 65536 ||
         (grain & (grain - 1)) != 0 || entries == 0 || entries > 65536 ||
         (entries & (entries - 1)) != 0) return result();
-    var descriptor = Binary.read_uint64(28), descriptorSize = Binary.read_uint64(36);
+
     if (descriptorSize != 0 && (descriptor < 1 || descriptor > size / 512 ||
         descriptorSize > Math.floor(size / 512) - descriptor)) return result();
+
     sVersion = version;
     bDetected = true;
+
+    var aInfo = [];
+
+    // 1. Virtual Disk Capacity (capacity is measured in 512-byte sectors)
+    aInfo.push("Capacity: " + formatBytes(capacity * 512));
+
+    // 2. Header Flags & Compression
+    if (flags & (1 << 16)) {
+        aInfo.push("Compressed");
+        if (compressAlgo === 1) aInfo.push("DEFLATE");
+    }
+    if (flags & (1 << 17)) {
+        aInfo.push("Markers (Stream-Optimized)");
+    }
+
+    // 3. Embedded ASCII Descriptor Metadata
+    if (descriptorSize > 0) {
+        var descOffset = descriptor * 512;
+        // Cap read length to 16 KB to keep scanning fast
+        var descLen = Math.min(descriptorSize * 512, 16384);
+        var descText = Binary.getString(descOffset, descLen);
+
+        if (descText) {
+            // Disk layout type (e.g., monolithicSparse, streamOptimized, twoGbMaxExtentSparse)
+            var createMatch = descText.match(/createType\s*=\s*"([^"]+)"/i);
+            if (createMatch) aInfo.push(createMatch[1]);
+
+            // Virtual controller type (e.g., lsilogic, buslogic, ide, pvscsi, nvme)
+            var adapterMatch = descText.match(/ddb\.adapterType\s*=\s*"([^"]+)"/i);
+            if (adapterMatch) aInfo.push("Adapter: " + adapterMatch[1]);
+
+            // Virtual hardware version (e.g., 4, 10, 14, 19, 21)
+            var hwMatch = descText.match(/ddb\.virtualHWVersion\s*=\s*"([^"]+)"/i);
+            if (hwMatch) aInfo.push("HW v" + hwMatch[1]);
+
+            // Snapshot / Delta disk check
+            var parentMatch = descText.match(/parentFileNameHint\s*=\s*"([^"]+)"/i);
+            if (parentMatch) aInfo.push("Delta/Snapshot (Parent: " + parentMatch[1] + ")");
+        }
+    }
+
+    if (aInfo.length > 0) {
+        sOptions = aInfo.join(", ");
+    }
 
     return result();
 }
