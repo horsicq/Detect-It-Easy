@@ -39,6 +39,19 @@ _log(123);                   // Display a number
 _log("File size: " + Binary.getSize()); // Display dynamic information
 ```
 
+### _clearMessages()
+**`void _clearMessages()`** - Clear the messages collected for the next result. The log window doesn't change.
+
+Each result keeps the messages that the signature logged before it, and the program shows them under that result. They are cleared automatically when the next signature starts. Use this function when one signature makes several separate checks, so that messages from one check are not shown under the results of the next.
+
+**Usage:**
+```javascript
+_log("Checking the overlay");
+if (typeof _clearMessages === "function") { // older versions don't have it
+    _clearMessages();
+}
+```
+
 ### _encodingList()
 **`_encodingList()`** - Display all available text codecs in the log.
 
