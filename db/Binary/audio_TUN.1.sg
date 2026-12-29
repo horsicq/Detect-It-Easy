@@ -6,14 +6,24 @@
 meta("audio", "TUN");
 
 function detect() {
-    if (Binary.compare("'ALP'")) {
-        var soundOption = Binary.getString(8, 5).trim();
+    var size = Binary.getSize();
+    if (size <= 16 || !Binary.compare("'ALP '")) return result();
 
-        if (/^[A-Z]{5}$/.test(soundOption)) {
-            if (X.isVerbose()) sOptions = soundOption;
-            bDetected = true;
-        }
+    // The ALP header size excludes the first eight bytes. Require data after it.
+    var headerSize = Binary.read_uint32(4);
+    if ((headerSize !== 8 && headerSize !== 12) || size <= 8 + headerSize) return result();
+    if (Binary.getString(8, 5) !== "ADPCM" || Binary.read_uint8(13) !== 0) return result();
+
+    var channels = Binary.read_uint8(15);
+    if (channels !== 1 && channels !== 2) return result();
+
+    if (headerSize === 12) {
+        var rate = Binary.read_uint32(16);
+        if (!rate || rate > 44100) return result();
     }
+
+    if (X.isVerbose()) sOptions = "ADPCM";
+    bDetected = true;
 
     return result();
 }

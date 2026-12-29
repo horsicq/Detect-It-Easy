@@ -14,7 +14,7 @@ function detect() {
         p = 0xC, e = _BE,
         fmtsz = fmtp = 0, xma2sz = xma2p = 0, datasz = datap = 0, vorbsz = vorbp = 0,
         wiihsz = wiihp = 0, seeksz = seekp = 0, smplsz = smplp = 0, metasz = metap = 0,
-        hksz = 4,
+        hksz = 4, akdp = 0,
         hkhd = "", title = "", dt = "", by = "", genre = "", cms = "", cmt = "", cop = "", sft = "";
     if (X.Sz() < 36) return;
     if (!X.c("'WAVE'", 8) && !X.c("'XWMA'", 8)) return;
@@ -32,6 +32,9 @@ function detect() {
             case "fmt ": fmtp = p; fmtsz = hksz; break;
             case "XMA2": xma2p = p; xma2sz = hksz; break;
             case "data": datap = p; datasz = hksz; break;
+            case "akd ":
+                if (p + hksz > X.Sz()) return;
+                akdp = p; break;
             case "vorb": vorbp = p; vorbsz = hksz; break;
             case "WiiH": wiihp = p; wiihsz = hksz; break;
             case "seek": seekp = p; seeksz = hksz; break;
@@ -73,7 +76,10 @@ function detect() {
     if (smplp && smplsz >= 34 && X.U32(p + 0x1C) == 1 && X.U32(p + 0x28) == 0) lp = true;
 
     switch (nFormat) {
-        case 0x0001: sVersion = 'older Wwise, PCM'; prefetch = 1; break;
+        case 0x0001:
+            // Standard WAVE PCM needs a Wwise-specific chunk, as in xx_audio_wwise_wem.
+            if (!akdp && !(vorbp && vorbp + vorbsz <= X.Sz()) && !(wiihp && wiihp + wiihsz <= X.Sz())) return;
+            sVersion = 'older Wwise, PCM'; prefetch = 1; break;
         case 0x0002: sVersion = 'newer Wwise IMA:platform ADPCM'; prefetch = 1;
             if (xsz == 0xC + nChannels * 0x2E) sVersion += ':DSP+coefs';
             else if (xsz == 0xA && wiihp) sVersion += ':WiiH_DSP';
