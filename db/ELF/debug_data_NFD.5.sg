@@ -25,7 +25,7 @@ function detect() {
         _setResult("debug data", "STABS Debug Info", "", "");
     }
 
-    // DWARF: signed 16-bit version at offset 4 of .debug_info, accepted when 0..7.
+    // DWARF: signed 16-bit version after the unit length of .debug_info, accepted when 0..7.
     var nDebug = ELF.getSectionNumber(".debug_info");
 
     if (nDebug != -1) {
@@ -35,12 +35,14 @@ function detect() {
         if ((nDebugOffset > 0) && (nDebugSize > 8)) {
             // A compressed section starts with ch_type (1 = zlib, 2 = zstd). As a DWARF unit length
             // these values are too small to be valid. The version is inside the packed data.
-            var nCompression = ELF.read_uint32(nDebugOffset, APKiD_isBigEndian());
+            var bBE = APKiD_isBigEndian(),
+                nCompression = ELF.read_uint32(nDebugOffset, bBE);
 
             if ((nCompression == 1) || (nCompression == 2)) {
                 _setResult("debug data", "DWARF Debug Info", "", (nCompression == 1 ? "zlib" : "zstd") + " compressed");
             } else {
-                var nVersion = ELF.readWord(nDebugOffset + 4); // NFD reads it little-endian
+                // The version follows the unit length, which takes 12 bytes in 64-bit DWARF (0xFFFFFFFF first).
+                var nVersion = ELF.read_uint16(nDebugOffset + (nCompression == 0xFFFFFFFF ? 12 : 4), bBE);
 
                 if (nVersion > 0x7FFF) {
                     nVersion -= 0x10000;
