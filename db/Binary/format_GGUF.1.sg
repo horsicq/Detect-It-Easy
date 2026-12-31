@@ -48,5 +48,19 @@ function hasGGUFMetadata(fileSize, isBigEndian) {
         return false;
     }
 
-    return valueType !== 8 || Binary.read_uint64(valueOffset, isBigEndian) <= available - 8;
+    if (valueType === 8) {
+        return Binary.read_uint64(valueOffset, isBigEndian) <= available - 8;
+    }
+
+    if (valueType === 9) {
+        const elementType = Binary.read_uint32(valueOffset, isBigEndian),
+            count = Binary.read_uint64(valueOffset + 4, isBigEndian);
+
+        // Only accept fixed-width arrays here. Walking strings or nested
+        // arrays could turn a header check into a scan of the entire file.
+        return elementType <= 12 && elementType !== 8 && elementType !== 9 &&
+            count <= (available - 12) / minSizes[elementType];
+    }
+
+    return true;
 }

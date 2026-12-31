@@ -17,9 +17,14 @@ from safetensors.numpy import load_file, save_file
 
 def generate(folder):
     expected = {}
-    for name, order in (("le", gguf.GGUFEndian.LITTLE), ("be", gguf.GGUFEndian.BIG)):
+    for name, order in (("le", gguf.GGUFEndian.LITTLE), ("be", gguf.GGUFEndian.BIG),
+                        ("array-le", gguf.GGUFEndian.LITTLE)):
         path = folder / ("weights-" + name + ".bin")
         writer = gguf.GGUFWriter(path, "llama", endianess=order)
+        if name == "array-le":
+            writer.add_array("test.values", [1, 2, 3])
+            # Move the array ahead of the automatically inserted architecture string.
+            writer.kv_data[0] = dict(reversed(writer.kv_data[0].items()))
         writer.add_tensor("weight", np.arange(8, dtype=np.float32).reshape(2, 4))
         writer.write_header_to_file()
         writer.write_kv_data_to_file()
@@ -58,6 +63,10 @@ def generate(folder):
     negative("magic-only.gguf", b"GGUF" + bytes(60))
     negative("unknown-version.bin", valid[:4] + struct.pack("<I", 99) + valid[8:])
     negative("no-key.bin", valid[:32] + bytes(96))
+    array = (folder / "weights-array-le.bin").read_bytes()
+    value = 36 + struct.unpack_from("<Q", array, 24)[0]
+    negative("bad-element-type.bin", array[:value] + struct.pack("<I", 99) + array[value + 4:])
+    negative("oversized-array.bin", array[:value + 4] + struct.pack("<Q", 100000) + array[value + 12:])
     negative("unrelated.safetensors", length_prefixed({"description": "shape dtype data_offsets"}))
     negative("text.json", b'{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}')
     negative("no-data.bin", (folder / "one.bin").read_bytes()[:-1])
@@ -92,7 +101,7 @@ def check(diec, db, folder, expected):
         if got != ([name] if name else []):
             raise AssertionError(f"{path.name}: expected {name}, got {got}")
         if name == "GGUF":
-            order = "Little-endian" if path.name == "weights-le.bin" else "Big-endian"
+            order = "Big-endian" if path.name == "weights-be.bin" else "Little-endian"
             if values[0]["version"] != "3" or order not in values[0]["info"]:
                 raise AssertionError(values)
         print(f"PASS {path.name} ({name or 'negative'})")
