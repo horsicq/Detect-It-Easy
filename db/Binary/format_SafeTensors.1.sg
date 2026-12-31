@@ -1,0 +1,128 @@
+// Detect It Easy: detection rule file
+// Author: @AsoiX_S (Telegram)
+
+// https://github.com/safetensors/safetensors#format
+meta("format", "SafeTensors");
+
+function detect() {
+    const fileSize = Binary.getSize();
+
+    // No magic number. Reject unrelated files before reading any JSON.
+    if (fileSize >= 10 && Binary.read_uint8(8) === 0x7B && Binary.read_uint32(4) === 0) {
+        const headerSize = Binary.read_uint32(0);
+
+        // Bound parsing independently of the size of the tensor payload.
+        if (headerSize >= 2 && headerSize <= 0x400000 && headerSize <= fileSize - 8) {
+            // The schema uses ASCII keys. Keep other bytes intact, even when a
+            // UTF-8 tensor name spans the engine's 64 KiB string read limit.
+            const chunks = [];
+
+            for (var offset = 0; offset < headerSize; offset += 0x10000) {
+                const size = Math.min(0x10000, headerSize - offset),
+                    chunk = Binary.read_ansiString(8 + offset, size);
+
+                if (chunk.length !== size) {
+                    return result();
+                }
+
+                chunks.push(chunk);
+            }
+
+            const header = chunks.join("");
+
+            if (header.indexOf("\"data_offsets\"") !== -1 && isSafeTensorsHeader(header, fileSize - 8 - headerSize)) {
+                bDetected = true;
+            }
+        }
+    }
+
+    return result();
+}
+
+function isSafeTensorsHeader(text, dataSize) {
+    var header;
+
+    try {
+        header = JSON.parse(text);
+    } catch (error) {
+        return false;
+    }
+
+    // https://github.com/safetensors/safetensors/blob/main/safetensors/src/tensor.rs
+    const bits = {
+        F4: 4, F6_E2M3: 6, F6_E3M2: 6,
+        BOOL: 8, U8: 8, I8: 8, F8_E4M3: 8, F8_E5M2: 8, F8_E8M0: 8, F8_E4M3FNUZ: 8, F8_E5M2FNUZ: 8,
+        U16: 16, I16: 16, F16: 16, BF16: 16,
+        U32: 32, I32: 32, F32: 32,
+        U64: 64, I64: 64, F64: 64, C64: 64
+    };
+    const ranges = [],
+        names = Object.keys(header);
+
+    for (var i = 0; i < names.length; i++) {
+        const tensor = header[names[i]];
+
+        if (!tensor || typeof tensor !== "object" || Array.isArray(tensor)) {
+            return false;
+        }
+
+        if (names[i] === "__metadata__") {
+            const keys = Object.keys(tensor);
+
+            for (var k = 0; k < keys.length; k++) {
+                if (typeof tensor[keys[k]] !== "string") {
+                    return false;
+                }
+            }
+
+            continue;
+        }
+
+        const offsets = tensor.data_offsets;
+
+        if (typeof tensor.dtype !== "string" || !Object.prototype.hasOwnProperty.call(bits, tensor.dtype) ||
+            !Array.isArray(tensor.shape) || !Array.isArray(offsets) || offsets.length !== 2 ||
+            !isSize(offsets[0]) || !isSize(offsets[1]) || offsets[0] > offsets[1] || offsets[1] > dataSize) {
+            return false;
+        }
+
+        var bitCount = bits[tensor.dtype];
+
+        for (var j = 0; j < tensor.shape.length; j++) {
+            const dimension = tensor.shape[j];
+
+            if (!isSize(dimension) || (dimension && bitCount > 9007199254740991 / dimension)) {
+                return false;
+            }
+
+            bitCount *= dimension;
+        }
+
+        if (bitCount !== (offsets[1] - offsets[0]) * 8) {
+            return false;
+        }
+
+        ranges.push(offsets);
+    }
+
+    // Keys need not follow data order. Empty tensors can share a starting offset.
+    ranges.sort(function (a, b) {
+        return a[0] - b[0] || a[1] - b[1];
+    });
+
+    var end = 0;
+
+    for (var r = 0; r < ranges.length; r++) {
+        if (ranges[r][0] !== end) {
+            return false;
+        }
+
+        end = ranges[r][1];
+    }
+
+    return ranges.length > 0 && end === dataSize;
+
+    function isSize(value) {
+        return typeof value === "number" && value >= 0 && value <= 9007199254740991 && Math.floor(value) === value;
+    }
+}
