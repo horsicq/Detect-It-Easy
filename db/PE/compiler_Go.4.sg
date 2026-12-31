@@ -2,98 +2,203 @@
 // created by A.S.L - asl@onet.eu - 2019.01
 // improved by fernandom - menteb.in - 2020.04
 // improved by sendersu - cracklab.team - 2024.04
+// improved by Arjan Onwezen - Using debug/buildinfo & metadata parsing - 2026
 
 // https://en.wikipedia.org/wiki/Go_(programming_language)
 meta("compiler", "Go");
 
-function detect() {
-    bDetected = false;
+function readVarint(nOffset, nMaxOffset) {
+    var nValue = 0;
+    var nShift = 0;
+    var nBytes = 0;
 
-    // All **UNMODIFIED** go compiled PE binaries have a .symtab section
-    if (!PE.section[".symtab"]) {
-        // If it doesn't have, let's try a heuristic only, no pattern matching
-        // Who knows if pattern matching is good enough
-        if (PE.isSignatureInSectionPresent(0, "ff20'Go build ID: '")) {
-            sVersion = getGoBuildInfoVersion() || "1.15.0+";
-            bDetected = true;
+    while (nOffset + nBytes < nMaxOffset && nBytes < 10) {
+        var b = PE.readByte(nOffset + nBytes);
+        nBytes++;
+        nValue |= (b & 0x7F) << nShift;
+        if ((b & 0x80) === 0) {
+            return { value: nValue >>> 0, length: nBytes };
         }
-    } else {
-        bDetected = true;
-        var sBuildInfoVersion = getGoBuildInfoVersion();
-        if (sBuildInfoVersion) {
-            sVersion = sBuildInfoVersion;
-        } else if (PE.compareEP("488d742408488b3c24488d0510000000ffe0cccccccccccccccccccccccccccc") ||
-            PE.compareEP("83ec0c8b44240c8d5c241089442404895c2408c70424ffffffffe901000000cc")) {
-            sVersion = "1.7.X-1.9.X";
-        } else if (PE.compareEP("e90bd8ffffcccccccccccccccccccccc8b5c240464c705340000000000000089") ||
-            PE.compareEP("e92bc7ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c")) {
-            sVersion = "1.10";
-        } else if (PE.compareEP("e98bc8ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
-            PE.compareEP("e90bd9ffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
-            sVersion = "1.10.X";
-        } else if (PE.compareEP("e98bdbffffcccccccccccccccccccccc8b5c240464c705340000000000000089") ||
-            PE.compareEP("e9dbc5ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c")) {
-            sVersion = "1.11-1.11.X";
-        } else if (PE.compareEP("e9ebc5ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
-            PE.compareEP("e99bdbffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
-            sVersion = "1.12 or 1.12.2-1.12.9";
-        } else if (PE.compareEP("e98bc4ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
-            PE.compareEP("e99bdaffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
-            sVersion = "1.12.1";
-        } else if (PE.compareEP("e92bc5ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
-            PE.compareEP("e9cbdaffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
-            sVersion = "1.13 or 1.13.2";
-        } else if (PE.compareEP("e9cbc3ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
-            PE.compareEP("e9cbd9ffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
-            sVersion = "1.13.1 or 1.13.3-9";
-        } else if (PE.compareEP("e9cbd8ffffcccccccccccccccccccccc8b5c240464c705340000000000000089") ||
-            PE.compareEP("e9cbc1ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c")) {
-            sVersion = "1.14 or 1.14.X";
-        } else if (PE.compareEP("e9....ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c2530000000c7476800000000") ||
-            PE.compareEP("e9....ffffcccccccccccccccccccccc8b5c240464c705340000000000000089e58b4b0489c8c1e00229c489e78b7308fcf3")) {
-            sVersion = "1.X";
-        } else if (PE.compareEP("e9....ffffcccccccccccccccccccccc83ec28895c241c896c241089742414897c2418890424894c2404e8") ||
-            PE.compareEP("e9$$$$$$$$488b3c24488d742408e9$$$$$$$$4889f84889f34883ec284883e4f0")) { // x86-64
-            sVersion = "1.18.X+";
-        } else if (PE.isSignatureInSectionPresent(0, "ff20'Go build ID: '")) {
-            sVersion = "1.15.0+";
-        } else {
-            bDetected = false;
-        }
+        nShift += 7;
     }
-
-    sLang = "Go";
-
-    return result();
+    return null;
 }
 
-// Reads the exact toolchain version (e.g. "1.25.0") from the build info blob
-// that Go 1.18+ embeds at the start of the data section:
-//   "\xff Go buildinf:" | ptrSize (1) | flags (1) | padding | at +32: uvarint len + "go1.x.y"
-// Returns "" if the blob is absent or uses the pre-1.18 pointer layout.
-function getGoBuildInfoVersion() {
-    var dataSection = PE.section[".data"];
-    if (!dataSection) {
-        return "";
+function parseBuildInfo() {
+    var info = {
+        found: false,
+        goVersion: "",
+        modulePath: "",
+        buildSettings: [],
+        isGarbled: false
+    };
+
+    // Go 1.13+ embeds "\xff Go buildinf:" (14 bytes) aligned to 16 bytes
+    var nBuildInfoOffset = PE.findSignature(0, PE.getSize(), "FF' Go buildinf:'");
+    if (nBuildInfoOffset === -1) {
+        return info;
     }
 
-    // The whole record must lie inside .data and the file, as Go's own reader requires
-    var nDataEnd = Math.min(dataSection.FileOffset + dataSection.FileSize, PE.getSize());
-    var nOffset = PE.findSignature(dataSection.FileOffset, Math.min(dataSection.FileSize, 0x10000), "ff20'Go buildinf:'");
-    if (nOffset === -1 || nOffset + 33 > nDataEnd || (PE.readByte(nOffset + 15) & 0x02) === 0) { // flagsVersionInl
-        return "";
+    info.found = true;
+
+    // Header layout (32 bytes total):
+    // 0x00..0x0D: magic ("\xff Go buildinf:")
+    // 0x0E:       ptrSize
+    // 0x0F:       flags (bit 0 = endianness, bit 1 = inline strings in Go 1.18+)
+    var nFlags = PE.readByte(nBuildInfoOffset + 15);
+    var bInline = (nFlags & 0x02) !== 0;
+
+    if (bInline) {
+        // Go 1.18+: Two varint-prefixed strings immediately follow the 32-byte header
+        var nCursor = nBuildInfoOffset + 32;
+        var nFileSize = PE.getSize();
+
+        var verLen = readVarint(nCursor, nFileSize);
+        if (verLen && verLen.value > 0 && verLen.value < 64) {
+            nCursor += verLen.length;
+            var sRawVer = PE.read_ansiString(nCursor, verLen.value);
+            if (sRawVer === "unknown") {
+                info.isGarbled = true;
+            } else if (sRawVer.indexOf("go") === 0) {
+                info.goVersion = sRawVer.substring(2);
+            } else {
+                info.goVersion = sRawVer;
+            }
+            nCursor += verLen.value;
+
+            var modLen = readVarint(nCursor, nFileSize);
+            if (modLen && modLen.value > 0 && modLen.value < 16384) {
+                nCursor += modLen.length;
+                var sModInfo = PE.read_ansiString(nCursor, modLen.value);
+                var aLines = sModInfo.split("\n");
+
+                for (var i = 0; i < aLines.length; i++) {
+                    var sLine = aLines[i];
+                    if (sLine.indexOf("path\t") === 0) {
+                        info.modulePath = sLine.substring(5).trim();
+                    } else if (sLine.indexOf("build\t") === 0) {
+                        // e.g., build\tGOOS=windows, build\tGOARCH=amd64, build\tCGO_ENABLED=0
+                        var sSetting = sLine.substring(6).trim();
+                        if (sSetting) {
+                            info.buildSettings.push(sSetting);
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    var nLength = PE.readByte(nOffset + 32);
-    if (nLength < 4 || nLength > 0x7f || nOffset + 33 + nLength > nDataEnd) { // single-byte uvarint is enough for a version string
-        return "";
+    return info;
+}
+
+function detect() {
+    bDetected = false;
+    var aOptions = [];
+
+    // 1. Primary detection via embedded Go buildinfo (works even if .symtab is stripped)
+    var buildInfo = parseBuildInfo();
+    if (buildInfo.found) {
+        bDetected = true;
+        if (buildInfo.goVersion) {
+            sVersion = buildInfo.goVersion;
+        }
+        if (buildInfo.isGarbled) {
+            aOptions.push("garble obfuscated");
+        }
+        if (buildInfo.modulePath) {
+            aOptions.push("path: " + buildInfo.modulePath);
+        }
+        for (var i = 0; i < buildInfo.buildSettings.length; i++) {
+            var sKeyVal = buildInfo.buildSettings[i];
+            if (sKeyVal.indexOf("CGO_ENABLED=") === 0 ||
+                sKeyVal.indexOf("-compiler=") === 0 ||
+                sKeyVal.indexOf("vcs=") === 0 ||
+                sKeyVal.indexOf("vcs.revision=") === 0) {
+                aOptions.push(sKeyVal);
+            }
+        }
     }
 
-    var sVersionString = PE.getString(nOffset + 33, nLength);
-    if (sVersionString.length !== nLength) {
-        return "";
+    // 2. Fallback & legacy version detection via .symtab and EP patterns
+    if (!bDetected || !sVersion) {
+        if (PE.section[".symtab"]) {
+            bDetected = true;
+            if (PE.compareEP("488d742408488b3c24488d0510000000ffe0cccccccccccccccccccccccccccc") ||
+                PE.compareEP("83ec0c8b44240c8d5c241089442404895c2408c70424ffffffffe901000000cc")) {
+                sVersion = "1.7.X-1.9.X";
+            } else if (PE.compareEP("e90bd8ffffcccccccccccccccccccccc8b5c240464c705340000000000000089") ||
+                PE.compareEP("e92bc7ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c")) {
+                sVersion = "1.10";
+            } else if (PE.compareEP("e98bc8ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
+                PE.compareEP("e90bd9ffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
+                sVersion = "1.10.X";
+            } else if (PE.compareEP("e98bdbffffcccccccccccccccccccccc8b5c240464c705340000000000000089") ||
+                PE.compareEP("e9dbc5ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c")) {
+                sVersion = "1.11-1.11.X";
+            } else if (PE.compareEP("e9ebc5ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
+                PE.compareEP("e99bdbffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
+                sVersion = "1.12 or 1.12.2-1.12.9";
+            } else if (PE.compareEP("e98bc4ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
+                PE.compareEP("e99bdaffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
+                sVersion = "1.12.1";
+            } else if (PE.compareEP("e92bc5ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
+                PE.compareEP("e9cbdaffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
+                sVersion = "1.13 or 1.13.2";
+            } else if (PE.compareEP("e9cbc3ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c") ||
+                PE.compareEP("e9cbd9ffffcccccccccccccccccccccc8b5c240464c705340000000000000089")) {
+                sVersion = "1.13.1 or 1.13.3-9";
+            } else if (PE.compareEP("e9cbd8ffffcccccccccccccccccccccc8b5c240464c705340000000000000089") ||
+                PE.compareEP("e9cbc1ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c")) {
+                sVersion = "1.14 or 1.14.X";
+            } else if (PE.compareEP("e9....ffffcccccccccccccccccccccc51488b01488b7110488b490865488b3c2530000000c7476800000000") ||
+                PE.compareEP("e9....ffffcccccccccccccccccccccc8b5c240464c705340000000000000089e58b4b0489c8c1e00229c489e78b7308fcf3")) {
+                sVersion = "1.X";
+            } else if (PE.compareEP("e9....ffffcccccccccccccccccccccc83ec28895c241c896c241089742414897c2418890424894c2404e8") ||
+                PE.compareEP("e9$$$$$$$$488b3c24488d742408e9$$$$$$$$4889f84889f34883ec284883e4f0")) {
+                sVersion = "1.18.X-1.24.0";
+            }
+        }
     }
 
-    var aMatch = /^go(\d+\.\d+(?:\.\d+)?(?:(?:rc|beta)\d+)?)/.exec(sVersionString);
-    return aMatch ? aMatch[1] : "";
+    // 3. Secondary heuristics (Build ID, FIPS info, pclntab magic)
+    var nBuildIdOffset = PE.findSignature(0, PE.getSize(), "FF20'Go build ID: '");
+    if (nBuildIdOffset !== -1) {
+        bDetected = true;
+        if (!sVersion) {
+            sVersion = "1.15.0+";
+        }
+        // Signature is 15 bytes (\xff\x20 + "Go build ID: "), byte 15 is the opening quote '"'
+        var sRawBuildId = PE.read_ansiString(nBuildIdOffset + 16, 128);
+        if (sRawBuildId) {
+            var sCleanId = sRawBuildId.split('"')[0];
+            if (sCleanId.length > 0) {
+                aOptions.push("buildid: " + sCleanId.substring(0, 20) + "...");
+            }
+        }
+    }
+
+    // Check for Go 1.24+ FIPS section or pclntab magic headers (1.16: FAFFFFFF, 1.18: F0FFFFFF, 1.20+: F1FFFFFF)
+    if (!bDetected) {
+        if (PE.section[".go.fipsinfo"] ||
+            PE.findSignature(0, PE.getSize(), "F1FFFFFF0000") !== -1 ||
+            PE.findSignature(0, PE.getSize(), "F0FFFFFF0000") !== -1 ||
+            PE.findSignature(0, PE.getSize(), "FAFFFFFF0000") !== -1) {
+            bDetected = true;
+            if (!sVersion) {
+                sVersion = PE.section[".go.fipsinfo"] ? "1.24.0+" : "1.16.0+";
+            }
+        }
+    }
+
+    if (bDetected) {
+        if (!PE.section[".symtab"]) {
+            aOptions.push("stripped");
+        }
+        sLang = "Go";
+        if (aOptions.length > 0) {
+            sOptions = aOptions.join(", ");
+        }
+    }
+
+    return result();
 }

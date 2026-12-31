@@ -1,0 +1,73 @@
+// Detect It Easy: detection rule file
+// Format: Windows Unicode Extension Table (.uce)
+// Author: Arjan Onwezen
+
+meta("format", "Windows Unicode Extension Table (UCEX)");
+
+function detect() {
+    var nFileSize = Binary.getSize();
+
+    // Minimum header size check
+    if (nFileSize >= 32) {
+        if (Binary.compare("'UCEX'")) {
+            bDetected = true;
+
+            // Header fields (offsets 0x04 - 0x1F)
+            var nHeaderWord1 = Binary.read_uint16(4);
+            var nHeaderWord2 = Binary.read_uint16(6);
+            var nDeclaredSize = Binary.read_uint32(8);
+            var nTableOffset = Binary.read_uint32(12);
+            var nEntryCount = Binary.read_uint32(16);
+
+            // Version extraction from header bytes if non-zero
+            if (nHeaderWord1 > 0 || nHeaderWord2 > 0) {
+                sVersion = nHeaderWord1 + "." + nHeaderWord2;
+            }
+
+            var aOptions = [];
+
+            // File size validation against declared size at 0x08 (if valid)
+            if (nDeclaredSize > 0 && nDeclaredSize <= nFileSize * 2) {
+                if (nFileSize < nDeclaredSize) {
+                    aOptions.push("Truncated");
+                } else if (nFileSize > nDeclaredSize) {
+                    aOptions.push("Overlay");
+                }
+            }
+
+            // Report structural counts if plausible
+            if (nEntryCount > 0 && nEntryCount < 0x100000) {
+                aOptions.push("Entries: " + nEntryCount);
+            }
+
+            // Extract embedded UTF-16LE description / range labels
+            // (Windows .uce files like SubRange.uce & kanji_1.uce store UTF-16LE block names)
+            var aLabels = [];
+            var nScanLimit = Math.min(nFileSize, 4096);
+            var sCurrent = "";
+
+            for (var i = 32; i < nScanLimit - 1; i += 2) {
+                var nChar = Binary.read_uint16(i);
+                // Printable ASCII range inside UTF-16LE
+                if (nChar >= 0x20 && nChar <= 0x7E) {
+                    sCurrent += String.fromCharCode(nChar);
+                } else {
+                    if (sCurrent.length >= 5 && aLabels.length < 3) {
+                        aLabels.push(sCurrent.trim());
+                    }
+                    sCurrent = "";
+                }
+            }
+
+            if (aLabels.length > 0) {
+                aOptions.push("Labels: " + aLabels.join(" | "));
+            }
+
+            if (aOptions.length > 0) {
+                sOptions = aOptions.join(", ");
+            }
+        }
+    }
+
+    return result();
+}
