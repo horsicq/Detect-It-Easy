@@ -30,7 +30,7 @@ function detect() {
 
             const header = chunks.join("");
 
-            if (header.indexOf("\"data_offsets\"") !== -1 && isSafeTensorsHeader(header, fileSize - 8 - headerSize)) {
+            if (isSafeTensorsHeader(header, fileSize - 8 - headerSize)) {
                 bDetected = true;
             }
         }
@@ -86,19 +86,35 @@ function isSafeTensorsHeader(text, dataSize) {
             return false;
         }
 
-        var bitCount = bits[tensor.dtype];
+        var elementCount = 1,
+            hasZeroDimension = false;
 
         for (var j = 0; j < tensor.shape.length; j++) {
             const dimension = tensor.shape[j];
 
-            if (!isSize(dimension) || (dimension && bitCount > 9007199254740991 / dimension)) {
+            if (!isSize(dimension)) {
                 return false;
             }
 
-            bitCount *= dimension;
+            hasZeroDimension = hasZeroDimension || dimension === 0;
         }
 
-        if (bitCount !== (offsets[1] - offsets[0]) * 8) {
+        // Validate every dimension before counting elements. A zero anywhere
+        // in the shape makes the tensor empty, including after large dimensions.
+        if (hasZeroDimension) {
+            elementCount = 0;
+        } else {
+            for (var d = 0; d < tensor.shape.length; d++) {
+                if (elementCount > 9007199254740991 / tensor.shape[d]) {
+                    return false;
+                }
+
+                elementCount *= tensor.shape[d];
+            }
+        }
+
+        if (elementCount > 9007199254740991 / bits[tensor.dtype] ||
+            elementCount * bits[tensor.dtype] !== (offsets[1] - offsets[0]) * 8) {
             return false;
         }
 
