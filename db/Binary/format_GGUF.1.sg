@@ -1,0 +1,66 @@
+// Detect It Easy: detection rule file
+// Author: @AsoiX_S (Telegram)
+
+// https://github.com/ggml-org/ggml/blob/master/docs/gguf.md
+meta("format", "GGUF");
+
+function detect() {
+    const fileSize = Binary.getSize();
+
+    if (fileSize >= 38 && Binary.compare("'GGUF'")) {
+        const version = Binary.read_uint32(4),
+            isBigEndian = version === 0x03000000;
+
+        if ((version === 3 || isBigEndian) && hasGGUFMetadata(fileSize, isBigEndian)) {
+            sVersion = "3";
+            sOptions = isBigEndian ? "Big-endian" : "Little-endian";
+            bDetected = true;
+        }
+    }
+
+    return result();
+}
+
+function hasGGUFMetadata(fileSize, isBigEndian) {
+    const tensorCount = Binary.read_uint64(8, isBigEndian);
+    const keyCount = Binary.read_uint64(16, isBigEndian);
+    const keyLength = Binary.read_uint64(24, isBigEndian);
+
+    // A tensor descriptor needs at least 24 bytes, a nonempty key and value at least 14.
+    if (keyCount < 1 || tensorCount > (fileSize - 24) / 24 ||
+        keyCount > (fileSize - 24 - tensorCount * 24) / 14 ||
+        keyLength < 1 || keyLength > 65535 || keyLength > fileSize - 37) {
+        return false;
+    }
+
+    const key = Binary.read_ansiString(32, keyLength);
+    const valueType = Binary.read_uint32(32 + keyLength, isBigEndian);
+
+    if (key.length !== keyLength || !/^[a-z0-9_]+(\.[a-z0-9_]+)*$/.test(key) || valueType > 12) {
+        return false;
+    }
+
+    const valueOffset = 36 + keyLength,
+        minSizes = [1, 1, 2, 2, 4, 4, 4, 1, 8, 12, 8, 8, 8],
+        available = fileSize - valueOffset - (keyCount - 1) * 14 - tensorCount * 24;
+
+    if (available < minSizes[valueType]) {
+        return false;
+    }
+
+    if (valueType === 8) {
+        return Binary.read_uint64(valueOffset, isBigEndian) <= available - 8;
+    }
+
+    if (valueType === 9) {
+        const elementType = Binary.read_uint32(valueOffset, isBigEndian),
+            count = Binary.read_uint64(valueOffset + 4, isBigEndian);
+
+        // Only accept fixed-width arrays here. Walking strings or nested
+        // arrays could turn a header check into a scan of the entire file.
+        return elementType <= 12 && elementType !== 8 && elementType !== 9 &&
+            count <= (available - 12) / minSizes[elementType];
+    }
+
+    return true;
+}
