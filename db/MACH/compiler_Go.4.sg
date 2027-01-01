@@ -1,0 +1,51 @@
+// Detect It Easy: detection rule file
+// Author: ScriptKittenss
+
+// https://go.dev/
+meta("compiler", "Go");
+
+function detect() {
+    if (MACH.isSectionNamePresent("__gopclntab") ||
+        MACH.isSectionNamePresent("__go_buildinfo") ||
+        MACH.isSectionNamePresent("__gosymtab")) {
+        sVersion = getGoBuildInfoVersion();
+        bDetected = true;
+    }
+
+    sLang = "Go";
+
+    return result();
+}
+
+// Reads the exact toolchain version (e.g. "1.25.0") from the __go_buildinfo section
+// that Go 1.18+ writes at the start of the section:
+//   "\xff Go buildinf:" | ptrSize (1) | flags (1) | padding | at +32: uvarint len + "go1.x.y"
+// Returns "" if the section is absent or uses the pre-1.18 pointer layout.
+function getGoBuildInfoVersion() {
+    var nSection = MACH.getSectionNumber("__go_buildinfo");
+    if (nSection === -1) {
+        return "";
+    }
+
+    // The whole record must lie inside the section and the file, as Go's own reader requires
+    var nOffset = MACH.getSectionFileOffset(nSection);
+    var nSectionEnd = Math.min(nOffset + MACH.getSectionFileSize(nSection), MACH.getSize());
+    if (nOffset + 33 > nSectionEnd ||
+        !MACH.compare("ff20'Go buildinf:'", nOffset) ||
+        (MACH.readByte(nOffset + 15) & 0x02) === 0) { // flagsVersionInl
+        return "";
+    }
+
+    var nLength = MACH.readByte(nOffset + 32);
+    if (nLength < 4 || nLength > 0x7f || nOffset + 33 + nLength > nSectionEnd) { // single-byte uvarint is enough for a version string
+        return "";
+    }
+
+    var sVersionString = MACH.getString(nOffset + 33, nLength);
+    if (sVersionString.length !== nLength) {
+        return "";
+    }
+
+    var aMatch = /^go(\d+\.\d+(?:\.\d+)?(?:(?:rc|beta)\d+)?)/.exec(sVersionString);
+    return aMatch ? aMatch[1] : "";
+}
