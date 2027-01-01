@@ -428,6 +428,7 @@ function detect() {
         nBuildVersionOffset = -1,
         nVersionMinOffset = -1,
         nVersionMinCommand = 0,
+        bSourceVersion = false,
         bObjCSegment = false;
 
     for (var i = 0; (i < nNumberOfCommands) && (i < 0x10000) && (nOffset + 8 <= nEnd); i++) {
@@ -438,6 +439,8 @@ function detect() {
         if (nCommandSize < 8 || nCommandSize > nEnd - nOffset) break;
         if (nCommand == 0x1D && nCommandSize >= 16) {
             bCodeSignature = true;
+        } else if (nCommand == 0x2A) {
+            bSourceVersion = true;
         } else if (nCommand == 0x32 && nCommandSize >= 24) {
             if (nBuildVersionOffset == -1) nBuildVersionOffset = nOffset;
         } else if ((nCommand == 0x25 || nCommand == 0x24 || nCommand == 0x2F || nCommand == 0x30) && nCommandSize >= 16) {
@@ -530,8 +533,11 @@ function detect() {
         }
     }
 
-    // Go's own linker writes a fixed SDK version and no tools, so the file says nothing about Xcode or clang
-    var bGoLinker = _isResultPresent("compiler", "Go") && listTools.length == 0;
+    // Go's own linker writes no tools and no LC_SOURCE_VERSION, so the file says nothing about Xcode or clang.
+    // Apple's linker, used for Go programs with C code, writes LC_SOURCE_VERSION.
+    // The sections are checked here because this rule can run before the Go rule
+    var bGoLinker = (MACH.isSectionNamePresent("__gopclntab") || MACH.isSectionNamePresent("__go_buildinfo") ||
+        MACH.isSectionNamePresent("__gosymtab")) && listTools.length == 0 && !bSourceVersion;
 
     if (sSDKName && sSDKVersion && !bGoLinker) {
         sXcodeVersion = getXcodeVersionFromSDK(sSDKVersion, nOSColumn);
