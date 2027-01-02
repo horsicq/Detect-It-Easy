@@ -3,6 +3,15 @@
 
 meta("archive", "Microsoft Compound");
 
+function readFileTime() {
+    var o = Math.pow(2, Binary.readWord(0x1E)) * (Binary.readDword(0x30) + 1);
+    if (o < 128 || o + 0x74 > Binary.getSize()) return sOptions;
+    var m = (Binary.readQword(o + 0x6C) || Binary.readQword(o + 0x64)) / 1e4 - 116444736e5;
+    var s = (m > 0 && m < 5e12) ? new Date(m).toISOString().slice(0, 19).replace("T", " ") : "";
+    return /^(19[89]|20\d)\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01]) ([01]\d|2[0-3])(:[0-5]\d){2}$/.test(s)
+        ? (sOptions ? sOptions + ", " + s : s) : sOptions;
+}
+
 function detect() {
     if (Binary.compare("D0CF11E0A1B11AE1")) {
         const // magic values
@@ -32,6 +41,8 @@ function detect() {
             } else if (nKind != 0x84) {
                 sOptions = "variant " + nKind;
             }
+
+            sOptions = readFileTime();
         } else if (nRoot > 0 && nRoot + 0x60 <= Binary.getSize() && Binary.compare("0067615654C1CE11855300AA00A1F95B", nRoot + 0x50)) {
             // FlashPix image: root storage CLSID {56616700-C154-11CE-8553-00AA00A1F95B}
             sType = "image";
@@ -39,6 +50,7 @@ function detect() {
         } else if (nSub1 == 0 && nSub2 == 0xFFFD) {
             sType = "installer";
             sName = "Microsoft Installer (MSI)";
+            sOptions = readFileTime();
         } else if (nSub1 == 0xA5EC) {
             sType = "format";
             sName = "Microsoft Office Word";
