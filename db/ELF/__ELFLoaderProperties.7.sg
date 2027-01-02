@@ -1,0 +1,93 @@
+// Detect It Easy: detection rule file
+// Author: @AsoiX_S (Telegram)
+
+// Bounded ELF loader checks. Permission properties are reported as facts,
+// never as proof of a named packer or protector.
+meta("format", "ELF loader properties");
+
+function detect() {
+    if (!ELF.isHeuristicScan()) {
+        return result();
+    }
+
+    const type = ELF.getElfHeader_type();
+    if (type !== 2 && type !== 3) {
+        return result();
+    }
+
+    const count = ELF.getElfHeader_phnum(),
+        offset = ELF.getElfHeader_phoff(),
+        stride = ELF.getElfHeader_phentsize(),
+        size = ELF.getSize(),
+        minimum = APKiD_isElf64() ? 56 : 32;
+
+    // Extended numbering and oversized tables are outside this rule's scope.
+    if (count < 1 || count > 1024 || stride < minimum ||
+        offset < 0 || offset > size || count > (size - offset) / stride) {
+        return result();
+    }
+
+    const bigEndian = APKiD_isBigEndian(),
+        is64 = APKiD_isElf64(),
+        machine = ELF.getElfHeader_machine(),
+        entry = ELF.getElfHeader_entry(),
+        maximum = 9007199254740991;
+    var writableCode = 0,
+        executableStack = false,
+        checkEntry = (machine === 3 || machine === 62) && entry > 0 && entry <= maximum,
+        loadSegments = 0,
+        executableMappings = 0,
+        fileBackedMappings = 0;
+
+    for (var i = 0; i < count; i++) {
+        const segment = APKiD_getSegment(i);
+        if (!segment) {
+            return result();
+        }
+        if (segment.type === 1) {
+            loadSegments++;
+            const header = offset + i * stride,
+                address = is64 ? ELF.read_uint64(header + 16, bigEndian) : ELF.read_uint32(header + 8, bigEndian),
+                fileSize = ELF.getProgramFileSize(i),
+                memorySize = is64 ? ELF.read_uint64(header + 40, bigEndian) : ELF.read_uint32(header + 20, bigEndian);
+
+            if (segment.offset < 0 || segment.offset > size || fileSize < 0 ||
+                fileSize > size - segment.offset || memorySize < fileSize) {
+                return result();
+            }
+            // JavaScript numbers cannot compare high virtual addresses exactly.
+            if (address < 0 || address > maximum || memorySize > maximum - address) {
+                checkEntry = false;
+            } else if (checkEntry && (segment.flags & 1) !== 0 && entry >= address && entry - address < memorySize) {
+                executableMappings++;
+                if (entry - address < fileSize) {
+                    fileBackedMappings++;
+                }
+            }
+        }
+        if (segment.type === 1 && (segment.flags & 3) === 3 && ELF.getProgramFileSize(i) > 0) {
+            writableCode++;
+        }
+        if (segment.type === 0x6474E551 && (segment.flags & 1) !== 0) {
+            executableStack = true;
+        }
+    }
+
+    // These are factual permission properties. Neither identifies a protector.
+    if (writableCode) {
+        _setResult("~warning", "Writable and executable ELF load segment", "", "count=" + writableCode);
+    }
+    if (executableStack) {
+        _setResult("~warning", "ELF requests an executable stack", "", "PT_GNU_STACK");
+    }
+    // Use program headers, not section names. e_entry=0 is normal for DSOs.
+    // Only direct-address entry ABIs are covered; function descriptors and
+    // ARM Thumb addresses need different handling and are deliberately skipped.
+    if (checkEntry && loadSegments && !executableMappings) {
+        _setResult("~warning", "ELF entry point is outside executable load segments", "", "e_entry=0x" + entry.toString(16));
+    } else if (checkEntry && loadSegments && !fileBackedMappings) {
+        _setResult("~warning", "ELF entry point is in zero-filled executable memory", "", "e_entry=0x" + entry.toString(16));
+    }
+
+    return result();
+}
