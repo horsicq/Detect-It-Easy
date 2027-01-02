@@ -4747,8 +4747,34 @@ function scanForBadFileFormat_NET_and_Native() {
         const
             exceptionDirectoryEntryOffset = dataDirectoryTableOffset + IMAGE_DIRECTORY_ENTRY_EXCEPTION * 8,
             exceptionDirectoryRva = PE.read_uint32(exceptionDirectoryEntryOffset),
-            exceptionDirectorySize = PE.read_uint32(exceptionDirectoryEntryOffset + 4),
+            declaredExceptionDirectorySize = PE.read_uint32(exceptionDirectoryEntryOffset + 4),
             exceptionDirectoryAddress = PE_Cached.imageBase + exceptionDirectoryRva;
+
+        // .NET ReadyToRun images (e.g. .NET 11) can include a trailing 4-byte 0xFFFFFFFF
+        // sentinel in the exception directory size. Only strip it for validated ReadyToRun images.
+        function isReadyToRunExceptionSentinel(sentinelRva) {
+            if (!PE.isNet() || declaredDataDirectoryCount <= 14 || dataDirectoryTableOffset + 15 * 8 > dataDirectoryOptionalHeaderEnd) return false;
+
+            var sentinelOffset = PE.RVAToOffset(sentinelRva),
+                cliDirectoryRva = PE.read_uint32(dataDirectoryTableOffset + 14 * 8),
+                cliDirectorySize = PE.read_uint32(dataDirectoryTableOffset + 14 * 8 + 4),
+                cliHeaderOffset = cliDirectoryRva !== 0 ? PE.RVAToOffset(cliDirectoryRva) : -1;
+
+            if (sentinelOffset === -1 || sentinelOffset + 4 > PE_Cached.fileSize ||
+                cliDirectorySize < 0x48 || cliHeaderOffset === -1 || cliHeaderOffset + 0x48 > PE_Cached.fileSize ||
+                PE.read_uint32(sentinelOffset) !== 0xFFFFFFFF) return false;
+
+            var managedNativeHeaderRva = PE.read_uint32(cliHeaderOffset + 0x40),
+                managedNativeHeaderOffset = managedNativeHeaderRva !== 0 ? PE.RVAToOffset(managedNativeHeaderRva) : -1;
+
+            return managedNativeHeaderOffset !== -1 &&
+                managedNativeHeaderOffset + 4 <= PE_Cached.fileSize &&
+                PE.read_uint32(managedNativeHeaderOffset) === 0x00525452; // "RTR\0"
+        }
+
+        const exceptionDirectorySize = declaredExceptionDirectorySize % 12 === 4 &&
+            isReadyToRunExceptionSentinel(exceptionDirectoryRva + declaredExceptionDirectorySize - 4) ?
+            declaredExceptionDirectorySize - 4 : declaredExceptionDirectorySize;
 
         // The loader consumes records across adjacent sections even when their raw data is separate.
         // The native validator reads the table itself: a range known to be readable is then only
