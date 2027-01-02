@@ -1,25 +1,166 @@
 // Detect It Easy: detection rule file
 // Author: horsicq <horsicq@gmail.com>
+//         Arjan Onwezen
 
 meta("archive", "7-Zip");
 
-function detect() {
-    function calcCrc32(nOff, nLen) {
-        var nCrc = 0xFFFFFFFF;
-        for (var i = 0; i < nLen; i++) {
-            nCrc ^= Binary.read_uint8(nOff + i);
-            for (var j = 0; j < 8; j++) {
-                nCrc = (nCrc & 1) ? ((nCrc >>> 1) ^ 0xEDB88320) : (nCrc >>> 1);
-            }
-        }
-        return (nCrc ^ 0xFFFFFFFF) >>> 0;
+function readVarUint64(nOffset) {
+    var nFirst = Binary.readByte(nOffset);
+    var nMask = 0x80;
+    var nExtra = 0;
+
+    while ((nFirst & nMask) !== 0 && nExtra < 8) {
+        nMask >>= 1;
+        nExtra++;
     }
 
-    if (Binary.getSize() >= 32) {
+    var nValue = (nExtra < 8) ? (nFirst & (nMask - 1)) : 0;
+    var nHigh = 0;
+
+    for (var i = 0; i < nExtra; i++) {
+        var nByte = Binary.readByte(nOffset + 1 + i);
+        if (i < 4) {
+            nValue += nByte * Math.pow(256, i);
+        } else {
+            nHigh += nByte * Math.pow(256, i - 4);
+        }
+    }
+
+    if (nExtra < 8 && nExtra >= 4) {
+        nHigh += ((nFirst & (nMask - 1)) * Math.pow(256, nExtra - 4));
+        nValue = 0;
+        for (var j = 0; j < 4; j++) {
+            nValue += Binary.readByte(nOffset + 1 + j) * Math.pow(256, j);
+        }
+    }
+
+    return {
+        value: (nHigh * 0x100000000) + nValue,
+        length: 1 + nExtra
+    };
+}
+
+function getCoderName(nOffset, nIdSize) {
+    // Common 7z Method IDs (from 7-Zip Methods.txt)
+    if (nIdSize === 1) {
+        var b0 = Binary.readByte(nOffset);
+        if (b0 === 0x00) return "Copy";
+        if (b0 === 0x03) return "Delta";
+        if (b0 === 0x21) return "LZMA2";
+    } else if (nIdSize === 3) {
+        var id3 = Binary.read_uint24(nOffset, true); // Big-endian read
+        if (id3 === 0x030101) return "LZMA";
+        if (id3 === 0x030301) return "BCJ";
+        if (id3 === 0x030302) return "PPC";
+        if (id3 === 0x030304) return "IA64";
+        if (id3 === 0x030305) return "ARM";
+        if (id3 === 0x030307) return "ARMT";
+        if (id3 === 0x030308) return "SPARC";
+        if (id3 === 0x030401) return "PPMd";
+        if (id3 === 0x040108) return "Deflate";
+        if (b0 === 0x04 && Binary.readByte(nOffset + 1) === 0x02 && Binary.readByte(nOffset + 2) === 0x02) return "BZip2";
+    } else if (nIdSize === 4) {
+        var id4 = Binary.read_uint32(nOffset, true);
+        if (id4 === 0x0303011B) return "BCJ2";
+        if (id4 === 0x06F10701) return "AES-256";
+    }
+    return "Unknown";
+}
+
+function detect() {
+    var nFileSize = Binary.getSize();
+
+    // Signature Header is always 32 bytes
+    if (nFileSize >= 32) {
         if (Binary.compare("'7z'BCAF271C")) {
-            if (calcCrc32(12, 20) === Binary.read_uint32(8, _LE)) {
-                sVersion = Binary.readByte(6) + "." + Binary.readByte(7);
-                bDetected = true;
+            sVersion = Binary.readByte(6) + "." + Binary.readByte(7);
+            bDetected = true;
+
+            // Read 64-bit NextHeaderOffset (offset 12) and NextHeaderSize (offset 20)
+            var nNextHeaderOffset = Binary.read_uint64(12);
+            var nNextHeaderSize = Binary.read_uint64(20);
+            var nHeaderPos = 32 + nNextHeaderOffset;
+            var nTotalExpectedSize = nHeaderPos + nNextHeaderSize;
+
+            var aOptions = [];
+
+            // Check file integrity/truncation
+            if (nFileSize < nTotalExpectedSize) {
+                aOptions.push("Truncated");
+            } else if (nFileSize > nTotalExpectedSize) {
+                aOptions.push("Overlay");
+            }
+
+            // Parse End Header if within bounds
+            if (nHeaderPos < nFileSize && nNextHeaderSize > 0) {
+                var nHeaderType = Binary.readByte(nHeaderPos);
+
+                if (nHeaderType === 0x01) { // kHeader (Raw / Uncompressed Header)
+                    aOptions.push("Uncompressed Header");
+                } else if (nHeaderType === 0x17) { // kEncodedHeader (Compressed or Encrypted Header)
+                    // Scan the first folder in EncodedHeader to find header coders (e.g., LZMA, AES-256)
+                    var nCursor = nHeaderPos + 1;
+                    var bEncrypted = false;
+                    var sHeaderCodec = "";
+
+                    // Walk property IDs inside EncodedHeader until kUnPackInfo (0x07) -> kFolder (0x0B)
+                    var nScanLimit = Math.min(nHeaderPos + 64, nFileSize - 8);
+                    while (nCursor < nScanLimit) {
+                        var nProp = Binary.readByte(nCursor++);
+                        if (nProp === 0x00) break; // kEnd
+
+                        if (nProp === 0x0B) { // kFolder
+                            var numFolders = readVarUint64(nCursor);
+                            nCursor += numFolders.length;
+                            var bExternal = Binary.readByte(nCursor++);
+
+                            if (bExternal === 0 && numFolders.value > 0) {
+                                var numCoders = readVarUint64(nCursor);
+                                nCursor += numCoders.length;
+
+                                for (var c = 0; c < numCoders.value && nCursor < nScanLimit; c++) {
+                                    var nFlags = Binary.readByte(nCursor++);
+                                    var nIdSize = nFlags & 0x0F;
+                                    var bIsComplex = (nFlags & 0x10) !== 0;
+                                    var bHasProps = (nFlags & 0x20) !== 0;
+
+                                    var sCodec = getCoderName(nCursor, nIdSize);
+                                    if (sCodec === "AES-256") {
+                                        bEncrypted = true;
+                                    } else if (sCodec !== "Unknown" && !sHeaderCodec) {
+                                        sHeaderCodec = sCodec;
+                                    }
+
+                                    nCursor += nIdSize;
+
+                                    if (bIsComplex) {
+                                        var nIn = readVarUint64(nCursor);
+                                        nCursor += nIn.length;
+                                        var nOut = readVarUint64(nCursor);
+                                        nCursor += nOut.length;
+                                    }
+                                    if (bHasProps) {
+                                        var nPropSize = readVarUint64(nCursor);
+                                        nCursor += nPropSize.length + nPropSize.value;
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+
+                    if (bEncrypted) {
+                        aOptions.push("Encrypted Header");
+                    } else if (sHeaderCodec) {
+                        aOptions.push("Header: " + sHeaderCodec);
+                    } else {
+                        aOptions.push("Encoded Header");
+                    }
+                }
+            }
+
+            if (aOptions.length > 0) {
+                sOptions = aOptions.join(", ");
             }
         }
     }
